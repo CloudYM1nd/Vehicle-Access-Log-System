@@ -1,0 +1,154 @@
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  ADMIN
+  GUARD
+}
+
+enum VehicleType {
+  CAR
+  MOTORCYCLE
+  PICKUP_TRUCK
+  TAXI_RIDER
+  OTHER
+}
+
+enum VehicleCategory {
+  EMPLOYEE
+  COMPANY
+  VIP
+  BLACKLIST
+}
+
+enum LogStatus {
+  INSIDE
+  EXITED
+}
+
+enum AttachmentKind {
+  VEHICLE_PHOTO
+  ID_CARD_PHOTO
+}
+
+model User {
+  id           String   @id @default(cuid())
+  username     String   @unique
+  passwordHash String
+  fullName     String
+  role         UserRole @default(GUARD)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  logsCheckedIn  VehicleLog[] @relation("GuardIn")
+  logsCheckedOut VehicleLog[] @relation("GuardOut")
+  auditLogs      AuditLog[]
+}
+
+model RegisteredVehicle {
+  id              String          @id @default(cuid())
+  licensePlate    String
+  plateNormalized String
+  province        String
+  vehicleType     VehicleType     @default(CAR)
+  category        VehicleCategory @default(EMPLOYEE)
+  brandModel      String?
+  color           String?
+  ownerName       String
+  department      String?
+  phone           String?
+  notes           String?
+  isActive        Boolean         @default(true)
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  logs VehicleLog[]
+
+  @@unique([plateNormalized, province])
+  @@index([plateNormalized])
+  @@index([category, isActive])
+}
+
+model VehicleLog {
+  id                  String      @id @default(cuid())
+  logCode             String      @unique
+  licensePlate        String
+  plateNormalized     String
+  province            String
+  vehicleType         VehicleType @default(CAR)
+  purpose             String
+  destination         String?
+  contactPerson       String?
+  visitorName         String?
+  notes               String?
+  status              LogStatus   @default(INSIDE)
+  entryTime           DateTime    @default(now())
+  exitTime            DateTime?
+  durationMinutes     Int?
+  guardInId           String
+  guardOutId          String?
+  registeredVehicleId String?
+  createdAt           DateTime    @default(now())
+  updatedAt           DateTime    @updatedAt
+
+  guardIn           User               @relation("GuardIn", fields: [guardInId], references: [id])
+  guardOut          User?              @relation("GuardOut", fields: [guardOutId], references: [id])
+  registeredVehicle RegisteredVehicle? @relation(fields: [registeredVehicleId], references: [id], onDelete: SetNull)
+  attachments       LogAttachment[]
+
+  @@index([status, entryTime])
+  @@index([plateNormalized])
+  @@index([entryTime])
+}
+
+model LogAttachment {
+  id           String         @id @default(cuid())
+  vehicleLogId String
+  kind         AttachmentKind
+  storagePath  String
+  mimeType     String
+  sizeBytes    Int
+  isMasked     Boolean        @default(false)
+  expiresAt    DateTime
+  deletedAt    DateTime?
+  createdAt    DateTime       @default(now())
+
+  vehicleLog VehicleLog @relation(fields: [vehicleLogId], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt, deletedAt])
+  @@index([vehicleLogId])
+}
+
+model DailySequence {
+  dateKey    String @id
+  lastNumber Int    @default(0)
+}
+
+model SystemSetting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String?
+  actorName String
+  action    String
+  targetId  String?
+  details   String?
+  createdAt DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+  @@index([action])
+}

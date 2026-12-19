@@ -1,0 +1,68 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: val-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-val_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-val_secure_password_change_me}
+      POSTGRES_DB: ${POSTGRES_DB:-vehicle_access_log}
+      TZ: Asia/Bangkok
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-val_user} -d ${POSTGRES_DB:-vehicle_access_log}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: val-app
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-val_user}:${POSTGRES_PASSWORD:-val_secure_password_change_me}@db:5432/${POSTGRES_DB:-vehicle_access_log}?schema=public
+      AUTH_SECRET: ${AUTH_SECRET:-change-this-to-a-long-random-secret-key-at-least-32-chars}
+      UPLOAD_DIR: /app/data/uploads
+      APP_TIMEZONE: Asia/Bangkok
+      RETENTION_CRON_SECRET: ${RETENTION_CRON_SECRET:-change-this-retention-cron-secret-token}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+    ports:
+      - "${APP_PORT:-3000}:3000"
+    volumes:
+      - uploads_data:/app/data/uploads
+      # Or bind-mount a Windows Server folder directly:
+      # - D:/VehicleAccessLog/uploads:/app/data/uploads
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  proxy:
+    image: caddy:2-alpine
+    container_name: val-caddy
+    restart: unless-stopped
+    profiles: ["https"]
+    depends_on:
+      - app
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  pg_data:
+  uploads_data:
+  caddy_data:
+  caddy_config:

@@ -1,0 +1,19 @@
+# Caddy Reverse Proxy Configuration for Company LAN / Windows Server VM
+# Option 1 (Internal LAN IP or Internal Hostname with Internal CA TLS):
+# Replace :443 with your internal hostname e.g. gate.company.local
+:443 {
+    tls internal
+    encode gzip zstd
+    reverse_proxy app:3000
+}
+
+:80 {
+    redir https://{host}{uri} permanent
+}
+
+# Option 2 (Company Public/Internal Domain with custom SSL certificates):
+# gate.yourcompany.co.th {
+#     tls /etc/caddy/certs/cert.pem /etc/caddy/certs/key.pem
+#     encode gzip zstd
+#     reverse_proxy app:3000
+# }
