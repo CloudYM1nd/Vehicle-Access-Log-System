@@ -12,8 +12,7 @@
     restarts the service, and checks /api/health.
 
 .EXAMPLE
-  # Run in Administrator PowerShell on the offline Windows Server VM:
-  powershell.exe -ExecutionPolicy Bypass -File .\deploy-offline.ps1 `
+  powershell.exe -ExecutionPolicy Bypass -File "C:\Deploy\deploy-offline.ps1" `
     -ZipPath "C:\Deploy\vehicle-access-log-win64-offline.zip"
 #>
 param(
@@ -50,8 +49,8 @@ function New-RandomHex([int]$ByteCount) {
 }
 
 function Import-DotEnv([string]$Path) {
-    Get-Content -Path $Path | ForEach-Object {
-        $line = $_.Trim()
+    Get-Content -Path $Path -Encoding UTF8 | ForEach-Object {
+        $line = $_.Trim().TrimStart([char]0xFEFF)
         if (-not $line -or $line.StartsWith("#")) { return }
         $idx = $line.IndexOf("=")
         if ($idx -lt 1) { return }
@@ -67,21 +66,21 @@ function Import-DotEnv([string]$Path) {
 # 1. Verify Administrator privileges & inputs
 $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    throw "กรุณารัน PowerShell ด้วยสิทธิ์ 'Run as Administrator'"
+    throw "Please run PowerShell as Administrator (Run as Administrator)."
 }
 
-$resolvedZip = (Resolve-Path -Path $ZipPath).Path
-if (-not (Test-Path $resolvedZip)) {
-    throw "ไม่พบไฟล์ ZIP ที่ระบุ: $ZipPath"
+if (-not (Test-Path -Path $ZipPath)) {
+    throw "Offline ZIP file not found: $ZipPath"
 }
+$resolvedZip = (Resolve-Path -Path $ZipPath).Path
 
 $nodeCmd = Get-Command node.exe -ErrorAction SilentlyContinue
 if (-not $nodeCmd) {
-    throw "ไม่พบ Node.js บนเครื่องนี้ กรุณาติดตั้ง Node.js (เช่น node-v26.15.1-x64.msi) แล้วเปิด PowerShell ใหม่"
+    throw "Node.js not found in PATH. Please install Node.js (e.g. node-v26.15.1-x64.msi) and open a new PowerShell window."
 }
 $nodeExe = $nodeCmd.Source
 $nodeVer = (& $nodeExe -v).Trim()
-Write-Ok "พบ Node.js $nodeVer ($nodeExe)"
+Write-Ok "Found Node.js $nodeVer ($nodeExe)"
 
 # Resolve NSSM location if not skipped
 $resolvedNssm = $null
@@ -101,9 +100,9 @@ if (-not $SkipService) {
         }
     }
     if (-not $resolvedNssm) {
-        Write-Warn "ไม่พบ nssm.exe ที่ $NssmPath (จะข้ามการติดตั้ง Windows Service — คุณสามารถวาง nssm.exe แล้วรันสคริปต์นี้อีกครั้งได้)"
+        Write-Warn "nssm.exe not found at $NssmPath (skipping Windows Service setup; place nssm.exe and re-run anytime)."
     } else {
-        Write-Ok "พบ NSSM ที่ $resolvedNssm"
+        Write-Ok "Found NSSM at $resolvedNssm"
     }
 }
 
@@ -121,16 +120,16 @@ $isFirstInstall = -not (Test-Path $envFile)
 # 3. Stop existing service & back up previous app folder (for easy rollback)
 $existingSvc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
 if ($existingSvc -and $existingSvc.Status -ne "Stopped") {
-    Write-Step "กำลังหยุด Windows Service '$ServiceName' ชั่วคราวเพื่ออัปเดต..."
+    Write-Step "Stopping Windows Service '$ServiceName' for update..."
     Stop-Service -Name $ServiceName -Force
     Start-Sleep -Seconds 2
-    Write-Ok "หยุด Service เรียบร้อย"
+    Write-Ok "Service stopped."
 }
 
 if (Test-Path $appDir) {
     $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
     $rollbackPath = Join-Path $backupDir "app_$stamp"
-    Write-Step "สำรองเวอร์ชันเดิมไว้ที่ $rollbackPath (เผื่อ Rollback)..."
+    Write-Step "Backing up previous version to $rollbackPath ..."
     Move-Item -Path $appDir -Destination $rollbackPath -Force
 
     # Keep only the 3 most recent app rollback backups
@@ -141,7 +140,7 @@ if (Test-Path $appDir) {
 }
 
 # 4. Extract offline ZIP bundle into C:\VehicleAccessLog\app
-Write-Step "กำลังแตกไฟล์ Offline Bundle ไปที่ $appDir ..."
+Write-Step "Extracting offline bundle to $appDir ..."
 New-Item -ItemType Directory -Force -Path $appDir | Out-Null
 
 $tarCmd = Get-Command tar.exe -ErrorAction SilentlyContinue
@@ -152,27 +151,27 @@ if ($tarCmd) {
 }
 
 if (-not (Test-Path (Join-Path $appDir "server.js"))) {
-    throw "โครงสร้างไฟล์ ZIP ไม่ถูกต้อง: ไม่พบ server.js ใน $appDir"
+    throw "Invalid ZIP structure: server.js not found in $appDir"
 }
-Write-Ok "แตกไฟล์เวอร์ชันใหม่สำเร็จ"
+Write-Ok "Offline bundle extracted successfully."
 if (Test-Path (Join-Path $appDir "VERSION.txt")) {
     Get-Content (Join-Path $appDir "VERSION.txt") | ForEach-Object { Write-Host "  $_" -ForegroundColor DarkGray }
 }
 
 # 5. First-time .env creation & PostgreSQL database setup
 if ($isFirstInstall) {
-    Write-Step "ตั้งค่าไฟล์ .env สำหรับการติดตั้งครั้งแรก"
+    Write-Step "First-time configuration (.env setup)"
 
-    $pgHost = Read-Host "PostgreSQL Host [ค่าเริ่มต้น: 127.0.0.1]"
+    $pgHost = Read-Host "PostgreSQL Host [default: 127.0.0.1]"
     if ([string]::IsNullOrWhiteSpace($pgHost)) { $pgHost = "127.0.0.1" }
 
-    $pgPort = Read-Host "PostgreSQL Port [ค่าเริ่มต้น: 5432]"
+    $pgPort = Read-Host "PostgreSQL Port [default: 5432]"
     if ([string]::IsNullOrWhiteSpace($pgPort)) { $pgPort = "5432" }
 
-    $pgUser = Read-Host "PostgreSQL Username [ค่าเริ่มต้น: postgres]"
+    $pgUser = Read-Host "PostgreSQL Username [default: postgres]"
     if ([string]::IsNullOrWhiteSpace($pgUser)) { $pgUser = "postgres" }
 
-    $pgPassSecure = Read-Host "PostgreSQL Password (รหัสผ่านที่ตั้งไว้ตอนลง PostgreSQL)" -AsSecureString
+    $pgPassSecure = Read-Host "PostgreSQL Password" -AsSecureString
     $bstr = [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($pgPassSecure)
     try {
         $pgPassPlain = [System.Runtime.InteropServices.Marshal]::PtrToStringAuto($bstr)
@@ -180,11 +179,11 @@ if ($isFirstInstall) {
         [System.Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
     }
 
-    $pgDb = Read-Host "ชื่อฐานข้อมูล (Database Name) [ค่าเริ่มต้น: vehicle_access_log]"
+    $pgDb = Read-Host "Database Name [default: vehicle_access_log]"
     if ([string]::IsNullOrWhiteSpace($pgDb)) { $pgDb = "vehicle_access_log" }
 
-    $companyName = Read-Host "ชื่อบริษัท / สำนักงาน [ค่าเริ่มต้น: บริษัท ตัวอย่าง จำกัด (สำนักงานใหญ่)]"
-    if ([string]::IsNullOrWhiteSpace($companyName)) { $companyName = "บริษัท ตัวอย่าง จำกัด (สำนักงานใหญ่)" }
+    $companyName = Read-Host "Company / Office Name [default: Company Head Office]"
+    if ([string]::IsNullOrWhiteSpace($companyName)) { $companyName = "Company Head Office" }
 
     # Try creating the database automatically via psql.exe if installed
     $psqlExe = Get-ChildItem -Path "C:\Program Files\PostgreSQL\*\bin\psql.exe" -ErrorAction SilentlyContinue |
@@ -192,23 +191,23 @@ if ($isFirstInstall) {
         Select-Object -First 1 -ExpandProperty FullName
 
     if ($psqlExe) {
-        Write-Step "ตรวจสอบ/สร้างฐานข้อมูล '$pgDb' ใน PostgreSQL อัตโนมัติ..."
+        Write-Step "Checking/creating PostgreSQL database '$pgDb'..."
         $env:PGPASSWORD = $pgPassPlain
         try {
             $exists = & $psqlExe -h $pgHost -p $pgPort -U $pgUser -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='$pgDb'" 2>$null
-            if ($exists.Trim() -ne "1") {
+            if (($exists | Out-String).Trim() -ne "1") {
                 & $psqlExe -h $pgHost -p $pgPort -U $pgUser -d postgres -c "CREATE DATABASE `"$pgDb`";"
-                Write-Ok "สร้างฐานข้อมูล '$pgDb' เรียบร้อย"
+                Write-Ok "Created database '$pgDb'."
             } else {
-                Write-Ok "พบฐานข้อมูล '$pgDb' อยู่แล้ว"
+                Write-Ok "Database '$pgDb' already exists."
             }
         } catch {
-            Write-Warn "ไม่สามารถสร้างฐานข้อมูลอัตโนมัติได้ ($_). กรุณาตรวจสอบว่าสร้างฐานข้อมูล '$pgDb' ใน pgAdmin ไว้แล้ว"
+            Write-Warn "Could not auto-create database ($($_.Exception.Message)). Ensure '$pgDb' exists in pgAdmin."
         } finally {
             Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
         }
     } else {
-        Write-Warn "ไม่พบ psql.exe อัตโนมัติ กรุณาตรวจสอบว่าคุณสร้างฐานข้อมูลชื่อ '$pgDb' ใน pgAdmin ไว้แล้ว"
+        Write-Warn "psql.exe not auto-detected. Ensure database '$pgDb' has been created in pgAdmin."
     }
 
     $encodedPass = [System.Uri]::EscapeDataString($pgPassPlain)
@@ -218,7 +217,7 @@ if ($isFirstInstall) {
     $cronSecret = New-RandomHex 24
     $uploadDirForward = $uploadDir.Replace("\", "/")
 
-    @(
+    $envLines = @(
         "# Generated by deploy-offline.ps1 on $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"
         "DATABASE_URL=`"$dbUrl`""
         "AUTH_SECRET=`"$authSecret`""
@@ -230,33 +229,36 @@ if ($isFirstInstall) {
         "ID_PHOTO_RETENTION_DAYS=`"30`""
         "VEHICLE_PHOTO_RETENTION_DAYS=`"90`""
         "COOKIE_SECURE=`"false`""
-    ) | Set-Content -Path $envFile -Encoding utf8
+    )
+    # Write UTF-8 WITHOUT BOM so Node --env-file and Prisma parse line 1 cleanly
+    $utf8NoBom = New-Object System.Text.UTF8Encoding $false
+    [System.IO.File]::WriteAllLines($envFile, $envLines, $utf8NoBom)
 
-    Write-Ok "สร้างไฟล์ตั้งค่าปลอดภัยไว้ที่ $envFile แล้ว"
+    Write-Ok "Created secure .env file at $envFile"
 } else {
-    Write-Ok "ใช้ไฟล์ .env เดิมที่ $envFile (ไม่เขียนทับค่าเดิมและไฟล์ภาพ PDPA)"
+    Write-Ok "Reusing existing .env at $envFile (settings and PDPA uploads preserved)."
 }
 
 # 6. Load .env and push Prisma schema offline
 Import-DotEnv -Path $envFile
 
-Write-Step "อัปเดตโครงสร้างตารางฐานข้อมูล (Offline Prisma db push)..."
+Write-Step "Syncing database schema (Offline Prisma db push)..."
 Push-Location $appDir
 try {
     $prismaCli = Join-Path $appDir "prisma-cli\node_modules\prisma\build\index.js"
     & $nodeExe $prismaCli db push --skip-generate --schema=".\prisma\schema.prisma"
     if ($LASTEXITCODE -ne 0) {
-        throw "prisma db push ล้มเหลว กรุณาตรวจสอบ DATABASE_URL ใน $envFile และสถานะ PostgreSQL Service"
+        throw "prisma db push failed. Please check DATABASE_URL in $envFile and ensure PostgreSQL service is running."
     }
-    Write-Ok "โครงสร้างฐานข้อมูลพร้อมใช้งาน"
+    Write-Ok "Database schema is up to date."
 
     if ($isFirstInstall -or $RunSeed) {
-        Write-Step "ติดตั้งบัญชีเริ่มต้นและข้อมูลตัวอย่าง (Offline seed)..."
+        Write-Step "Seeding default accounts and sample data (Offline seed)..."
         & $nodeExe ".\prisma\seed.cjs"
         if ($LASTEXITCODE -ne 0) {
-            throw "seed.cjs ล้มเหลว"
+            throw "seed.cjs failed."
         }
-        Write-Ok "ติดตั้งข้อมูลเริ่มต้นเรียบร้อย (admin/admin1234 และ guard01/guard1234)"
+        Write-Ok "Initial seed complete (admin/admin1234 and guard01/guard1234)."
     }
 } finally {
     Pop-Location
@@ -264,7 +266,7 @@ try {
 
 # 7. Configure & Start Windows Service via NSSM
 if (-not $SkipService -and $resolvedNssm) {
-    Write-Step "ตั้งค่า Windows Service '$ServiceName' ผ่าน NSSM..."
+    Write-Step "Configuring Windows Service '$ServiceName' via NSSM..."
     $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
     if (-not $svc) {
         & $resolvedNssm install $ServiceName $nodeExe "--env-file=`"$envFile`" server.js"
@@ -284,7 +286,7 @@ if (-not $SkipService -and $resolvedNssm) {
     & $resolvedNssm set $ServiceName AppRotateBytes 10485760
 
     Start-Service -Name $ServiceName
-    Write-Ok "สตาร์ต Service '$ServiceName' เรียบร้อย"
+    Write-Ok "Service '$ServiceName' started."
 }
 
 # 8. Open Windows Firewall inbound TCP port (for internal LAN/Wi-Fi guard tablets)
@@ -292,15 +294,15 @@ if (-not $SkipFirewall) {
     $ruleName = "Vehicle Access Log System (TCP $Port)"
     $existingRule = Get-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue
     if (-not $existingRule) {
-        Write-Step "เปิด Windows Firewall ขาเข้าพอร์ต TCP $Port สำหรับเครือข่ายภายใน..."
+        Write-Step "Opening Windows Firewall inbound TCP port $Port..."
         New-NetFirewallRule -DisplayName $ruleName -Direction Inbound -Protocol TCP -LocalPort $Port -Action Allow | Out-Null
-        Write-Ok "เปิด Firewall พอร์ต $Port เรียบร้อย"
+        Write-Ok "Firewall rule created for TCP port $Port."
     }
 }
 
 # 9. Healthcheck verification
 if (-not $SkipService -and $resolvedNssm) {
-    Write-Step "ตรวจสอบความพร้อมของระบบ (http://127.0.0.1:$Port/api/health)..."
+    Write-Step "Checking system health (http://127.0.0.1:$Port/api/health)..."
     $healthy = $false
     for ($i = 1; $i -le 15; $i++) {
         Start-Sleep -Seconds 1
@@ -321,26 +323,26 @@ if (-not $SkipService -and $resolvedNssm) {
             Select-Object -First 1 -ExpandProperty IPAddress)
 
         Write-Host "`n============================================================" -ForegroundColor Green
-        Write-Host " ติดตั้ง / อัปเดตระบบ Vehicle Access Log System สำเร็จ!" -ForegroundColor Green
+        Write-Host " Vehicle Access Log System deployed successfully!" -ForegroundColor Green
         Write-Host "============================================================" -ForegroundColor Green
-        Write-Host " เข้าใช้งานบนเครื่อง VM : http://localhost:$Port"
+        Write-Host " Local URL     : http://localhost:$Port"
         if ($lanIp) {
-            Write-Host " เข้าใช้งานผ่าน LAN/Wi-Fi : http://${lanIp}:$Port"
+            Write-Host " LAN/Wi-Fi URL : http://${lanIp}:$Port"
         }
-        Write-Host " โฟลเดอร์ตั้งค่า (.env) : $envFile"
-        Write-Host " โฟลเดอร์ภาพ PDPA       : $uploadDir"
-        Write-Host " ไฟล์ Log ของระบบ       : $logDir"
+        Write-Host " Config (.env) : $envFile"
+        Write-Host " PDPA Uploads  : $uploadDir"
+        Write-Host " Service Logs  : $logDir"
         if ($isFirstInstall) {
-            Write-Host "`n บัญชีเริ่มต้น (กรุณาเปลี่ยนรหัสผ่านหลังเข้าใช้งาน):" -ForegroundColor Yellow
+            Write-Host "`n Default Login Accounts (change passwords after first login):" -ForegroundColor Yellow
             Write-Host "   - Admin : admin / admin1234"
-            Write-Host "   - รปภ.  : guard01 / guard1234"
+            Write-Host "   - Guard : guard01 / guard1234"
         }
         Write-Host "============================================================`n" -ForegroundColor Green
     } else {
-        Write-Warn "ยังไม่ได้รับการตอบกลับจาก /api/health ภายใน 15 วินาที กรุณาตรวจสอบไฟล์ Log ที่ $logDir\stderr.log"
+        Write-Warn "Did not receive healthy response within 15s. Check logs at $logDir\stderr.log"
     }
 } else {
-    Write-Host "`nแตกไฟล์และเตรียมฐานข้อมูลเรียบร้อย สามารถรันทดสอบด้วยคำสั่ง:" -ForegroundColor Yellow
+    Write-Host "`nExtraction and database setup complete. Start manually with:" -ForegroundColor Yellow
     Write-Host "  cd $appDir"
     Write-Host "  node --env-file=`"$envFile`" server.js`n"
 }
