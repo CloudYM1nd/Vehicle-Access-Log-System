@@ -119,8 +119,8 @@ export async function POST(request: Request) {
       });
 
       if (data.incidentId) {
-        await tx.fleetIncident.update({
-          where: { id: data.incidentId },
+        await tx.fleetIncident.updateMany({
+          where: { id: data.incidentId, zoneId: vehicle.zoneId },
           data: {
             status: "SENT_TO_MAINTENANCE",
             maintenanceId: record.id,

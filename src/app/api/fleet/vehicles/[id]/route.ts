@@ -25,29 +25,47 @@ export async function GET(
   if (errorResponse || !session) return errorResponse;
 
   const { id } = await context.params;
+  const isStaff = session.role === "STAFF";
+  const isGuard = session.role === "GUARD";
+
   const vehicle = await prisma.companyVehicle.findUnique({
     where: { id },
     include: {
       zone: true,
       trips: {
+        where: isStaff ? { driverId: session.userId } : undefined,
         orderBy: { staffCheckoutAt: "desc" },
         take: 15,
         include: {
           driver: { select: { id: true, fullName: true, department: true } },
           guardOut: { select: { fullName: true } },
           guardIn: { select: { fullName: true } },
-          photos: true,
+          photos: {
+            select: {
+              id: true,
+              stage: true,
+              angle: true,
+              caption: true,
+              createdAt: true,
+            },
+          },
         },
       },
-      maintenance: {
-        orderBy: { sentAt: "desc" },
-        take: 15,
-      },
-      incidents: {
-        orderBy: { occurredAt: "desc" },
-        take: 15,
-        include: { reporter: { select: { fullName: true } } },
-      },
+      maintenance:
+        isStaff || isGuard
+          ? false
+          : {
+              orderBy: { sentAt: "desc" },
+              take: 15,
+            },
+      incidents: isGuard
+        ? false
+        : {
+            where: isStaff ? { reporterId: session.userId } : undefined,
+            orderBy: { occurredAt: "desc" },
+            take: 15,
+            include: { reporter: { select: { fullName: true } } },
+          },
     },
   });
 
@@ -55,9 +73,18 @@ export async function GET(
     return NextResponse.json({ error: "ไม่พบรถบริษัทคันนี้" }, { status: 404 });
   }
 
+  if (session.role === "ADMIN" && !canManageZone(session, vehicle.zoneId)) {
+    return NextResponse.json(
+      { error: "คุณไม่มีสิทธิ์ดูข้อมูลรถนอกโซนของตัวเอง" },
+      { status: 403 },
+    );
+  }
+
   return NextResponse.json({
     item: {
       ...vehicle,
+      maintenance: "maintenance" in vehicle ? vehicle.maintenance : [],
+      incidents: "incidents" in vehicle ? vehicle.incidents : [],
       alerts: computeVehicleAlerts(vehicle),
     },
   });

@@ -21,8 +21,53 @@ function isPublicPath(pathname: string): boolean {
   return PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
 }
 
+const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+function isSameOriginApiRequest(request: NextRequest): boolean {
+  const origin = request.headers.get("origin");
+  if (!origin) return true; // Non-browser clients / same-origin requests without Origin header
+
+  let originHost: string;
+  try {
+    originHost = new URL(origin).host.toLowerCase();
+  } catch {
+    return false;
+  }
+
+  const allowedHosts = new Set<string>();
+  const hostHeader = request.headers.get("host");
+  if (hostHeader) allowedHosts.add(hostHeader.trim().toLowerCase());
+
+  const forwardedHost = request.headers.get("x-forwarded-host");
+  if (forwardedHost) {
+    for (const h of forwardedHost.split(",")) {
+      const cleaned = h.trim().toLowerCase();
+      if (cleaned) allowedHosts.add(cleaned);
+    }
+  }
+
+  if (request.nextUrl.host) {
+    allowedHosts.add(request.nextUrl.host.toLowerCase());
+  }
+
+  return allowedHosts.has(originHost);
+}
+
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
+
+  // CSRF defense-in-depth: block cross-origin mutating API calls
+  if (
+    pathname.startsWith("/api/") &&
+    pathname !== "/api/admin/retention/run" &&
+    MUTATING_METHODS.has(request.method.toUpperCase()) &&
+    !isSameOriginApiRequest(request)
+  ) {
+    return NextResponse.json(
+      { error: "คำขอถูกปฏิเสธเนื่องจาก Origin ไม่ตรงกับโดเมนของระบบ" },
+      { status: 403 },
+    );
+  }
 
   if (isPublicPath(pathname)) {
     return NextResponse.next();

@@ -7,9 +7,11 @@ import { generateNextFleetCode } from "@/lib/fleet";
 import {
   deleteStoredImage,
   getUploadRootDir,
+  ImageValidationError,
   parseImageDataUrl,
   saveUploadedImage,
 } from "@/lib/storage";
+import { canManageZone } from "@/lib/fleet";
 import { recordAuditLog } from "@/lib/audit";
 
 export async function GET(request: Request) {
@@ -86,6 +88,24 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "ไม่พบรถบริษัทที่เลือก" }, { status: 404 });
     }
 
+    if (data.tripId) {
+      const linkedTrip = await prisma.fleetTrip.findUnique({
+        where: { id: data.tripId },
+        select: { id: true, vehicleId: true, driverId: true, zoneId: true },
+      });
+      if (
+        !linkedTrip ||
+        linkedTrip.vehicleId !== vehicle.id ||
+        (session.role === "STAFF" && linkedTrip.driverId !== session.userId) ||
+        (session.role === "ADMIN" && !canManageZone(session, linkedTrip.zoneId))
+      ) {
+        return NextResponse.json(
+          { error: "ไม่พบรายการทริปที่เชื่อมโยงหรือไม่มีสิทธิ์อ้างอิงทริปนี้" },
+          { status: 403 },
+        );
+      }
+    }
+
     const photoRecords: Array<{
       stage: "INCIDENT";
       angle: "DAMAGE" | "FRONT" | "BACK" | "LEFT" | "RIGHT" | "ODOMETER" | "RECEIPT";
@@ -154,6 +174,9 @@ export async function POST(request: Request) {
   } catch (err) {
     for (const p of savedPaths) {
       await deleteStoredImage(p).catch(() => {});
+    }
+    if (err instanceof ImageValidationError) {
+      return NextResponse.json({ error: err.message }, { status: 400 });
     }
     console.error("[api/fleet/incidents POST] Error:", err);
     return NextResponse.json(

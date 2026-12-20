@@ -186,6 +186,21 @@ export function canManageZone(
 }
 
 /**
+ * Prevents horizontal/vertical privilege escalation in user management:
+ * - Super Admin (zoneId === null) may manage all accounts.
+ * - Zone Admin may manage ONLY accounts inside their own zone and NEVER Super Admins.
+ */
+export function canAdminManageUser(
+  actor: { role: "ADMIN" | "GUARD" | "STAFF"; zoneId?: string | null },
+  target: { role: "ADMIN" | "GUARD" | "STAFF"; zoneId?: string | null },
+): boolean {
+  if (actor.role !== "ADMIN") return false;
+  if (!actor.zoneId) return true; // Super Admin
+  if (target.role === "ADMIN" && !target.zoneId) return false; // Never modify Super Admin
+  return target.zoneId === actor.zoneId;
+}
+
+/**
  * Checks whether a vehicle is currently locked from new bookings or pickups.
  */
 export function assertVehicleBookable(vehicle: {

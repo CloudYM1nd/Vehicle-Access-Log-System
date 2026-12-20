@@ -6,6 +6,7 @@ import { canManageZone } from "@/lib/fleet";
 import {
   deleteStoredImage,
   getUploadRootDir,
+  ImageValidationError,
   parseImageDataUrl,
   saveUploadedImage,
 } from "@/lib/storage";
@@ -145,6 +146,9 @@ export async function POST(
   } catch (err) {
     for (const p of savedPaths) {
       await deleteStoredImage(p).catch(() => {});
+    }
+    if (err instanceof ImageValidationError) {
+      return NextResponse.json({ error: err.message }, { status: 400 });
     }
     console.error("[api/fleet/maintenance/[id]/complete POST] Error:", err);
     return NextResponse.json(

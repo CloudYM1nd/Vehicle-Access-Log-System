@@ -83,6 +83,18 @@ export const createVehicleSchema = z.object({
 
 export const updateVehicleSchema = createVehicleSchema.partial();
 
+export const strongPasswordSchema = z
+  .string()
+  .min(8, "รหัสผ่านต้องมีอย่างน้อย 8 ตัวอักษร")
+  .max(100, "รหัสผ่านยาวเกินไป")
+  .regex(/[A-Za-z]/, "รหัสผ่านต้องมีตัวอักษรภาษาอังกฤษอย่างน้อย 1 ตัว")
+  .regex(/[0-9]/, "รหัสผ่านต้องมีตัวเลขอย่างน้อย 1 ตัว");
+
+export const changePasswordSchema = z.object({
+  currentPassword: z.string().min(1, "กรุณากรอกรหัสผ่านเดิม"),
+  newPassword: strongPasswordSchema,
+});
+
 export const createUserSchema = z.object({
   username: z
     .string()
@@ -91,7 +103,7 @@ export const createUserSchema = z.object({
     .max(40)
     .regex(/^[a-zA-Z0-9._-]+$/, "ชื่อผู้ใช้ต้องเป็นตัวอักษรภาษาอังกฤษ ตัวเลข . _ หรือ - เท่านั้น"),
   fullName: z.string().trim().min(1, "กรุณากรอกชื่อ-นามสกุล").max(120),
-  password: z.string().min(6, "รหัสผ่านต้องมีอย่างน้อย 6 ตัวอักษร").max(100),
+  password: strongPasswordSchema,
   role: z.enum(["ADMIN", "GUARD", "STAFF"]).default("GUARD"),
   department: z.string().trim().max(120).optional().nullable(),
   zoneId: z.string().trim().optional().nullable(),
@@ -100,7 +112,7 @@ export const createUserSchema = z.object({
 
 export const updateUserSchema = z.object({
   fullName: z.string().trim().min(1).max(120).optional(),
-  password: z.string().min(6).max(100).optional(),
+  password: strongPasswordSchema.optional(),
   role: z.enum(["ADMIN", "GUARD", "STAFF"]).optional(),
   department: z.string().trim().max(120).optional().nullable(),
   zoneId: z.string().trim().optional().nullable(),

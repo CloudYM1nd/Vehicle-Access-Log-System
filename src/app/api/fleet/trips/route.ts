@@ -10,6 +10,7 @@ import {
 import {
   deleteStoredImage,
   getUploadRootDir,
+  ImageValidationError,
   parseImageDataUrl,
   saveUploadedImage,
 } from "@/lib/storage";
@@ -284,9 +285,12 @@ export async function POST(request: Request) {
     for (const p of savedPaths) {
       await deleteStoredImage(p).catch(() => {});
     }
+    if (err instanceof ImageValidationError) {
+      return NextResponse.json({ error: err.message }, { status: 400 });
+    }
     console.error("[api/fleet/trips POST] Error:", err);
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : "ไม่สามารถเบิกรถได้" },
+      { error: "ไม่สามารถเบิกรถได้" },
       { status: 500 },
     );
   }

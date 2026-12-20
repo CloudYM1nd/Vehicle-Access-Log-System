@@ -9,6 +9,7 @@ export async function GET() {
   if (errorResponse || !session) return errorResponse;
 
   const users = await prisma.user.findMany({
+    where: session.zoneId ? { zoneId: session.zoneId } : undefined,
     orderBy: [{ role: "asc" }, { createdAt: "desc" }],
     select: {
       id: true,

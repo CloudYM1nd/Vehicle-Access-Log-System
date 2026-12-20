@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { hashPassword, requireApiAuth } from "@/lib/auth";
 import { updateUserSchema } from "@/lib/validators";
 import { recordAuditLog } from "@/lib/audit";
+import { canAdminManageUser } from "@/lib/fleet";
 
 export async function PATCH(
   request: Request,
@@ -40,6 +41,16 @@ export async function PATCH(
     const existing = await prisma.user.findUnique({ where: { id } });
     if (!existing) {
       return NextResponse.json({ error: "ไม่พบผู้ใช้งาน" }, { status: 404 });
+    }
+
+    if (!canAdminManageUser(session, existing)) {
+      return NextResponse.json(
+        {
+          error:
+            "คุณไม่มีสิทธิ์แก้ไขบัญชีผู้ดูแลระดับสูงหรือผู้ใช้งานนอกโซนของตัวเอง",
+        },
+        { status: 403 },
+      );
     }
 
     const data: Record<string, unknown> = {};

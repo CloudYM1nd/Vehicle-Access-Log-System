@@ -20,6 +20,8 @@ import {
   AlertOctagon,
   FileBarChart2,
   DoorOpen,
+  Lock,
+  X,
 } from "lucide-react";
 
 export interface ClientUser {
@@ -61,6 +63,13 @@ export function AppShell({
     overstayHours: 4,
     guardCanViewOwnIdPhoto: false,
   });
+  const [pwOpen, setPwOpen] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [pwError, setPwError] = useState<string | null>(null);
+  const [pwSuccess, setPwSuccess] = useState<string | null>(null);
+  const [pwSaving, setPwSaving] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -90,6 +99,49 @@ export function AppShell({
     await fetch("/api/auth/logout", { method: "POST" });
     router.push("/login");
     router.refresh();
+  }
+
+  function openPasswordModal() {
+    setCurrentPassword("");
+    setNewPassword("");
+    setConfirmPassword("");
+    setPwError(null);
+    setPwSuccess(null);
+    setPwOpen(true);
+  }
+
+  async function handleChangePassword(e: React.FormEvent) {
+    e.preventDefault();
+    setPwError(null);
+    setPwSuccess(null);
+
+    if (newPassword !== confirmPassword) {
+      setPwError("รหัสผ่านใหม่และยืนยันรหัสผ่านไม่ตรงกัน");
+      return;
+    }
+
+    setPwSaving(true);
+    try {
+      const res = await fetch("/api/auth/change-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ currentPassword, newPassword }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setPwError(data.error || "ไม่สามารถเปลี่ยนรหัสผ่านได้");
+        return;
+      }
+      setPwSuccess("เปลี่ยนรหัสผ่านเรียบร้อยแล้ว");
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+      setTimeout(() => setPwOpen(false), 1200);
+    } catch {
+      setPwError("ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้");
+    } finally {
+      setPwSaving(false);
+    }
   }
 
   const isAdmin = user?.role === "ADMIN";
@@ -361,14 +413,24 @@ export function AppShell({
                   </span>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={handleLogout}
-                title="ออกจากระบบ"
-                className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
-              >
-                <LogOut className="w-5 h-5" />
-              </button>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={openPasswordModal}
+                  title="เปลี่ยนรหัสผ่าน"
+                  className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+                >
+                  <Lock className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  title="ออกจากระบบ"
+                  className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+                >
+                  <LogOut className="w-5 h-5" />
+                </button>
+              </div>
             </div>
           )}
         </div>
@@ -392,7 +454,7 @@ export function AppShell({
             <div className="flex items-center gap-2 shrink-0">
               {headerAction}
               {user && (
-                <div className="flex lg:hidden items-center gap-1.5">
+                <div className="flex lg:hidden items-center gap-1">
                   {isAdmin && (
                     <Link
                       href="/admin/settings"
@@ -402,6 +464,14 @@ export function AppShell({
                       <Settings className="w-5 h-5" />
                     </Link>
                   )}
+                  <button
+                    type="button"
+                    onClick={openPasswordModal}
+                    className="p-2 rounded-lg text-slate-600 hover:bg-slate-100 cursor-pointer"
+                    title="เปลี่ยนรหัสผ่าน"
+                  >
+                    <Lock className="w-5 h-5" />
+                  </button>
                   <button
                     type="button"
                     onClick={handleLogout}
@@ -451,6 +521,108 @@ export function AppShell({
           })}
         </div>
       </nav>
+
+      {/* Self-service Change Password Modal */}
+      {pwOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-md overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center">
+                  <Lock className="w-5 h-5" />
+                </div>
+                <div>
+                  <h2 className="font-bold text-slate-900 text-base">
+                    เปลี่ยนรหัสผ่าน
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    บัญชี: {user?.username}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPwOpen(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleChangePassword} className="p-5 space-y-4">
+              {pwError && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-sm">
+                  {pwError}
+                </div>
+              )}
+              {pwSuccess && (
+                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-sm">
+                  {pwSuccess}
+                </div>
+              )}
+
+              <div>
+                <label className="block text-sm font-semibold text-slate-700 mb-1">
+                  รหัสผ่านเดิม
+                </label>
+                <input
+                  type="password"
+                  required
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-sky-500 focus:border-sky-500 outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-semibold text-slate-700 mb-1">
+                  รหัสผ่านใหม่
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="อย่างน้อย 8 ตัวอักษร (ตัวอักษร + ตัวเลข)"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-sky-500 focus:border-sky-500 outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-semibold text-slate-700 mb-1">
+                  ยืนยันรหัสผ่านใหม่
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-sky-500 focus:border-sky-500 outline-none"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setPwOpen(false)}
+                  className="px-4 py-2.5 rounded-xl border border-slate-300 text-slate-700 text-sm font-semibold hover:bg-slate-50 cursor-pointer"
+                >
+                  ยกเลิก
+                </button>
+                <button
+                  type="submit"
+                  disabled={pwSaving}
+                  className="px-5 py-2.5 rounded-xl bg-sky-600 text-white text-sm font-semibold hover:bg-sky-700 disabled:opacity-60 cursor-pointer"
+                >
+                  {pwSaving ? "กำลังบันทึก..." : "บันทึกรหัสผ่านใหม่"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

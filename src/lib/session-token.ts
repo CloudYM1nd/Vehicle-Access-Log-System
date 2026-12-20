@@ -14,10 +14,33 @@ export interface SessionPayload {
   zoneName?: string | null;
 }
 
+const INSECURE_PLACEHOLDER_SECRETS = new Set([
+  "dev-only-fallback-secret-change-in-production-32chars",
+  "change-this-to-a-long-random-secret-key-min-32-chars",
+  "CHANGE_ME_GENERATE_RANDOM_32_CHARS",
+]);
+
 function getSecretKey(): Uint8Array {
+  const configured = process.env.AUTH_SECRET?.trim();
+  const isProdRuntime =
+    process.env.NODE_ENV === "production" &&
+    process.env.NEXT_PHASE !== "phase-production-build";
+
+  if (isProdRuntime) {
+    if (
+      !configured ||
+      configured.length < 32 ||
+      INSECURE_PLACEHOLDER_SECRETS.has(configured)
+    ) {
+      throw new Error(
+        "AUTH_SECRET must be configured with at least 32 random characters in production.",
+      );
+    }
+    return new TextEncoder().encode(configured);
+  }
+
   const secret =
-    process.env.AUTH_SECRET ||
-    "dev-only-fallback-secret-change-in-production-32chars";
+    configured || "dev-only-fallback-secret-change-in-production-32chars";
   return new TextEncoder().encode(secret);
 }
 

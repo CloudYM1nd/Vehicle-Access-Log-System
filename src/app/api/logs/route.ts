@@ -12,6 +12,7 @@ import { getAppSettings } from "@/lib/settings";
 import {
   canViewAttachment,
   deleteStoredImage,
+  ImageValidationError,
   parseImageDataUrl,
   saveUploadedImage,
 } from "@/lib/storage";
@@ -285,9 +286,13 @@ export async function POST(request: Request) {
     for (const p of savedPaths) {
       await deleteStoredImage(p).catch(() => {});
     }
+    if (err instanceof ImageValidationError) {
+      return NextResponse.json({ error: err.message }, { status: 400 });
+    }
     console.error("[api/logs POST] Error:", err);
-    const message =
-      err instanceof Error ? err.message : "ไม่สามารถบันทึกรถขาเข้าได้";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json(
+      { error: "ไม่สามารถบันทึกรถขาเข้าได้" },
+      { status: 500 },
+    );
   }
 }

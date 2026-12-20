@@ -4,6 +4,10 @@
 :443 {
     tls internal
     encode gzip zstd
+    header {
+        -Server
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+    }
     reverse_proxy app:3000
 }
 

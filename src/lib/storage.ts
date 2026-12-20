@@ -11,6 +11,45 @@ const ALLOWED_MIME_TO_EXT: Record<string, string> = {
   "image/webp": ".webp",
 };
 
+const PNG_SIGNATURE = Buffer.from([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+]);
+
+export class ImageValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ImageValidationError";
+  }
+}
+
+/**
+ * Inspects actual file header magic bytes to verify the buffer is truly a
+ * JPEG, PNG, or WebP image (blocks spoofed HTML/SVG/script uploads).
+ */
+export function detectImageMagicMime(
+  buffer: Buffer,
+): "image/jpeg" | "image/png" | "image/webp" | null {
+  if (
+    buffer.length >= 3 &&
+    buffer[0] === 0xff &&
+    buffer[1] === 0xd8 &&
+    buffer[2] === 0xff
+  ) {
+    return "image/jpeg";
+  }
+  if (buffer.length >= 8 && buffer.subarray(0, 8).equals(PNG_SIGNATURE)) {
+    return "image/png";
+  }
+  if (
+    buffer.length >= 12 &&
+    buffer.subarray(0, 4).toString("ascii") === "RIFF" &&
+    buffer.subarray(8, 12).toString("ascii") === "WEBP"
+  ) {
+    return "image/webp";
+  }
+  return null;
+}
+
 export function getUploadRootDir(): string {
   const configured = process.env.UPLOAD_DIR || "./data/uploads";
   return path.resolve(process.cwd(), configured);
@@ -42,12 +81,30 @@ export function resolveSafeUploadPath(
   return resolved;
 }
 
-export function validateImageUpload(mimeType: string, sizeBytes: number): void {
-  if (!ALLOWED_MIME_TO_EXT[mimeType.toLowerCase()]) {
-    throw new Error("รองรับเฉพาะไฟล์รูปภาพ JPEG, PNG หรือ WebP เท่านั้น");
+export function validateImageUpload(
+  mimeType: string,
+  sizeBytes: number,
+  buffer?: Buffer,
+): void {
+  const normalized =
+    mimeType.toLowerCase() === "image/jpg"
+      ? "image/jpeg"
+      : mimeType.toLowerCase();
+  if (!ALLOWED_MIME_TO_EXT[normalized]) {
+    throw new ImageValidationError(
+      "รองรับเฉพาะไฟล์รูปภาพ JPEG, PNG หรือ WebP เท่านั้น",
+    );
   }
   if (sizeBytes <= 0 || sizeBytes > MAX_UPLOAD_BYTES) {
-    throw new Error("ขนาดไฟล์รูปภาพต้องไม่เกิน 5 MB");
+    throw new ImageValidationError("ขนาดไฟล์รูปภาพต้องไม่เกิน 5 MB");
+  }
+  if (buffer) {
+    const detected = detectImageMagicMime(buffer);
+    if (!detected || detected !== normalized) {
+      throw new ImageValidationError(
+        "เนื้อหาไฟล์รูปภาพไม่ถูกต้องหรือไม่ตรงกับนามสกุลที่ระบุ",
+      );
+    }
   }
 }
 
@@ -57,8 +114,11 @@ export async function saveUploadedImage(
   rootDir: string = getUploadRootDir(),
   subDir?: string,
 ): Promise<{ storagePath: string; sizeBytes: number; mimeType: string }> {
-  const normalizedMime = mimeType.toLowerCase();
-  validateImageUpload(normalizedMime, buffer.byteLength);
+  const normalizedMime =
+    mimeType.toLowerCase() === "image/jpg"
+      ? "image/jpeg"
+      : mimeType.toLowerCase();
+  validateImageUpload(normalizedMime, buffer.byteLength, buffer);
 
   const ext = ALLOWED_MIME_TO_EXT[normalizedMime];
   const now = new Date();
@@ -81,21 +141,32 @@ export async function saveUploadedImage(
 }
 
 /**
- * Parses a base64 Data URL (`data:image/jpeg;base64,...`) safely into Buffer + MIME.
+ * Parses a base64 Data URL (`data:image/jpeg;base64,...`) safely into Buffer + MIME
+ * and validates actual magic bytes to prevent MIME spoofing.
  */
 export function parseImageDataUrl(dataUrl: string): {
   buffer: Buffer;
   mimeType: string;
 } {
-  const match = /^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(
-    dataUrl.trim(),
-  );
-  if (!match) {
-    throw new Error("รูปแบบไฟล์รูปภาพไม่ถูกต้อง");
+  const trimmed = dataUrl.trim();
+  const maxBase64Len = Math.ceil((MAX_UPLOAD_BYTES * 4) / 3) + 128;
+  if (trimmed.length > maxBase64Len) {
+    throw new ImageValidationError("ขนาดไฟล์รูปภาพต้องไม่เกิน 5 MB");
   }
-  const mimeType = match[1].toLowerCase() === "image/jpg" ? "image/jpeg" : match[1].toLowerCase();
+
+  const match =
+    /^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(
+      trimmed,
+    );
+  if (!match) {
+    throw new ImageValidationError("รูปแบบไฟล์รูปภาพไม่ถูกต้อง");
+  }
+  const mimeType =
+    match[1].toLowerCase() === "image/jpg"
+      ? "image/jpeg"
+      : match[1].toLowerCase();
   const buffer = Buffer.from(match[2], "base64");
-  validateImageUpload(mimeType, buffer.byteLength);
+  validateImageUpload(mimeType, buffer.byteLength, buffer);
   return { buffer, mimeType };
 }
 
