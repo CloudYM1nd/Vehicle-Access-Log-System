@@ -92,14 +92,18 @@ export const createUserSchema = z.object({
     .regex(/^[a-zA-Z0-9._-]+$/, "ชื่อผู้ใช้ต้องเป็นตัวอักษรภาษาอังกฤษ ตัวเลข . _ หรือ - เท่านั้น"),
   fullName: z.string().trim().min(1, "กรุณากรอกชื่อ-นามสกุล").max(120),
   password: z.string().min(6, "รหัสผ่านต้องมีอย่างน้อย 6 ตัวอักษร").max(100),
-  role: z.enum(["ADMIN", "GUARD"]).default("GUARD"),
+  role: z.enum(["ADMIN", "GUARD", "STAFF"]).default("GUARD"),
+  department: z.string().trim().max(120).optional().nullable(),
+  zoneId: z.string().trim().optional().nullable(),
   isActive: z.boolean().optional().default(true),
 });
 
 export const updateUserSchema = z.object({
   fullName: z.string().trim().min(1).max(120).optional(),
   password: z.string().min(6).max(100).optional(),
-  role: z.enum(["ADMIN", "GUARD"]).optional(),
+  role: z.enum(["ADMIN", "GUARD", "STAFF"]).optional(),
+  department: z.string().trim().max(120).optional().nullable(),
+  zoneId: z.string().trim().optional().nullable(),
   isActive: z.boolean().optional(),
 });
 

@@ -6,10 +6,11 @@ import {
   SESSION_COOKIE_NAME,
   signSessionToken,
   verifySessionToken,
+  type AppUserRole,
   type SessionPayload,
 } from "./session-token";
 
-export type { SessionPayload };
+export type { SessionPayload, AppUserRole };
 
 export async function hashPassword(password: string): Promise<string> {
   return bcrypt.hash(password, 10);
@@ -30,7 +31,7 @@ export async function createSession(payload: SessionPayload): Promise<string> {
     sameSite: "lax",
     secure: process.env.COOKIE_SECURE === "true",
     path: "/",
-    maxAge: 60 * 60 * 14, // 14 hours (covers a full 12-hour guard shift)
+    maxAge: 60 * 60 * 14,
   });
   return token;
 }
@@ -54,7 +55,6 @@ export async function getCurrentSession(): Promise<SessionPayload | null> {
   const session = await verifySessionToken(token);
   if (!session) return null;
 
-  // Verify the account still exists and remains active in PostgreSQL
   const user = await prisma.user.findUnique({
     where: { id: session.userId },
     select: {
@@ -62,6 +62,9 @@ export async function getCurrentSession(): Promise<SessionPayload | null> {
       username: true,
       fullName: true,
       role: true,
+      department: true,
+      zoneId: true,
+      zone: { select: { name: true } },
       isActive: true,
     },
   });
@@ -73,11 +76,14 @@ export async function getCurrentSession(): Promise<SessionPayload | null> {
     username: user.username,
     fullName: user.fullName,
     role: user.role,
+    department: user.department,
+    zoneId: user.zoneId,
+    zoneName: user.zone?.name ?? null,
   };
 }
 
 export async function requireApiAuth(
-  allowedRoles?: Array<"ADMIN" | "GUARD">,
+  allowedRoles?: Array<AppUserRole>,
 ): Promise<
   | { session: SessionPayload; errorResponse: null }
   | { session: null; errorResponse: NextResponse }

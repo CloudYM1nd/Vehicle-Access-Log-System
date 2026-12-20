@@ -29,6 +29,8 @@ export default function LoginPage() {
 
       if (data.user?.role === "ADMIN") {
         router.push("/dashboard");
+      } else if (data.user?.role === "STAFF") {
+        router.push("/fleet/book");
       } else {
         router.push("/check-in");
       }

@@ -14,13 +14,22 @@ import {
   Settings,
   LogOut,
   BookUser,
+  CalendarClock,
+  KeyRound,
+  Wrench,
+  AlertOctagon,
+  FileBarChart2,
+  DoorOpen,
 } from "lucide-react";
 
 export interface ClientUser {
   userId: string;
   username: string;
   fullName: string;
-  role: "ADMIN" | "GUARD";
+  role: "ADMIN" | "GUARD" | "STAFF";
+  department?: string | null;
+  zoneId?: string | null;
+  zoneName?: string | null;
 }
 
 export interface ClientRuntimeSettings {
@@ -84,8 +93,10 @@ export function AppShell({
   }
 
   const isAdmin = user?.role === "ADMIN";
+  const isStaff = user?.role === "STAFF";
+  const isGuard = user?.role === "GUARD";
 
-  const primaryNav = [
+  const guardhouseNav = [
     { href: "/check-in", label: "บันทึกเข้า", shortLabel: "บันทึกเข้า", icon: LogIn },
     {
       href: "/inside",
@@ -94,24 +105,78 @@ export function AppShell({
       icon: ParkingSquare,
     },
     {
+      href: "/fleet/gate",
+      label: "รถบริษัทเข้า-ออกป้อม",
+      shortLabel: "รถบริษัท",
+      icon: DoorOpen,
+    },
+    {
       href: "/vehicles",
-      label: "ทะเบียนรถในระบบ",
+      label: "ทะเบียนรถประจำ",
       shortLabel: "ทะเบียนรถ",
       icon: BookUser,
     },
     { href: "/history", label: "ประวัติเข้า-ออก", shortLabel: "ประวัติ", icon: History },
   ];
 
-  const adminNav = [
+  const staffNav = [
+    {
+      href: "/fleet/book",
+      label: "จองรถบริษัท / ปฏิทิน",
+      shortLabel: "จองรถ",
+      icon: CalendarClock,
+    },
+    {
+      href: "/fleet/my-trips",
+      label: "เบิก-คืนรถ & ถ่ายรูป",
+      shortLabel: "เบิก-คืนรถ",
+      icon: KeyRound,
+    },
+    {
+      href: "/fleet/incidents",
+      label: "แจ้งอุบัติเหตุ / รถเสีย",
+      shortLabel: "แจ้งเหตุ",
+      icon: AlertOctagon,
+    },
+  ];
+
+  const adminFleetNav = [
+    {
+      href: "/fleet",
+      label: "บริหารรถบริษัท (โซน)",
+      shortLabel: "รถบริษัท",
+      icon: CarFront,
+    },
+    {
+      href: "/fleet/bookings",
+      label: "ปฏิทิน & อนุมัติจองรถ",
+      shortLabel: "อนุมัติจอง",
+      icon: CalendarClock,
+    },
+    {
+      href: "/fleet/maintenance",
+      label: "ส่งซ่อม & อุบัติเหตุ",
+      shortLabel: "ส่งซ่อม",
+      icon: Wrench,
+    },
+    {
+      href: "/fleet/reports",
+      label: "รายงานรถบริษัท & ภาพ",
+      shortLabel: "รายงานรถ",
+      icon: FileBarChart2,
+    },
+  ];
+
+  const adminSystemNav = [
     {
       href: "/dashboard",
-      label: "แดชบอร์ดและรายงาน",
+      label: "แดชบอร์ดเข้า-ออก",
       shortLabel: "แดชบอร์ด",
       icon: LayoutDashboard,
     },
     {
       href: "/admin/users",
-      label: "จัดการผู้ใช้งาน",
+      label: "จัดการผู้ใช้งาน & โซน",
       shortLabel: "ผู้ใช้งาน",
       icon: Users,
     },
@@ -123,20 +188,31 @@ export function AppShell({
     },
   ];
 
-  const mobileNav = isAdmin
-    ? [
-        primaryNav[0],
-        primaryNav[1],
-        primaryNav[2],
-        primaryNav[3],
-        adminNav[0],
-      ]
-    : primaryNav;
+  const mobileNav = isStaff
+    ? staffNav
+    : isGuard
+      ? [guardhouseNav[0], guardhouseNav[1], guardhouseNav[2], guardhouseNav[4]]
+      : [
+          adminSystemNav[0],
+          adminFleetNav[0],
+          adminFleetNav[1],
+          guardhouseNav[2],
+          guardhouseNav[1],
+        ];
+
+  const roleLabel =
+    user?.role === "ADMIN"
+      ? user.zoneName
+        ? `Admin (${user.zoneName})`
+        : "Super Admin (ทุกโซน)"
+      : user?.role === "STAFF"
+        ? "พนักงาน (Staff)"
+        : "เจ้าหน้าที่ รปภ.";
 
   return (
     <div className="min-h-screen flex bg-[#f3f5f9]">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:flex-col lg:w-68 bg-slate-900 text-slate-100 shrink-0 sticky top-0 h-screen">
+      <aside className="hidden lg:flex lg:flex-col lg:w-72 bg-slate-900 text-slate-100 shrink-0 sticky top-0 h-screen">
         <div className="px-5 py-5 border-b border-slate-800">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-sky-500/20 border border-sky-400/30 flex items-center justify-center shrink-0">
@@ -144,7 +220,7 @@ export function AppShell({
             </div>
             <div className="min-w-0">
               <p className="font-bold text-sm leading-tight truncate">
-                Vehicle Access Log
+                Vehicle Access & Fleet
               </p>
               <p className="text-xs text-slate-400 truncate mt-0.5">
                 {settings.companyName}
@@ -153,41 +229,14 @@ export function AppShell({
           </div>
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-6">
-          <div>
-            <p className="px-3 mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              ปฏิบัติงานหน้างาน (ป้อม รปภ.)
-            </p>
-            <ul className="space-y-1">
-              {primaryNav.map((item) => {
-                const Icon = item.icon;
-                const active = pathname === item.href;
-                return (
-                  <li key={item.href}>
-                    <Link
-                      href={item.href}
-                      className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition ${
-                        active
-                          ? "bg-sky-600 text-white shadow-sm"
-                          : "text-slate-300 hover:bg-slate-800 hover:text-white"
-                      }`}
-                    >
-                      <Icon className="w-5 h-5 shrink-0" />
-                      <span>{item.label}</span>
-                    </Link>
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
-
-          {isAdmin && (
+        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
+          {isStaff && (
             <div>
               <p className="px-3 mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                ผู้ดูแลระบบ (Admin)
+                เบิกใช้รถบริษัท (Staff)
               </p>
               <ul className="space-y-1">
-                {adminNav.map((item) => {
+                {staffNav.map((item) => {
                   const Icon = item.icon;
                   const active = pathname === item.href;
                   return (
@@ -209,6 +258,93 @@ export function AppShell({
               </ul>
             </div>
           )}
+
+          {!isStaff && (
+            <div>
+              <p className="px-3 mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                หน้างานป้อม รปภ.
+              </p>
+              <ul className="space-y-1">
+                {guardhouseNav.map((item) => {
+                  const Icon = item.icon;
+                  const active = pathname === item.href;
+                  return (
+                    <li key={item.href}>
+                      <Link
+                        href={item.href}
+                        className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition ${
+                          active
+                            ? "bg-sky-600 text-white shadow-sm"
+                            : "text-slate-300 hover:bg-slate-800 hover:text-white"
+                        }`}
+                      >
+                        <Icon className="w-5 h-5 shrink-0" />
+                        <span>{item.label}</span>
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
+
+          {isAdmin && (
+            <>
+              <div>
+                <p className="px-3 mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  ระบบรถบริษัท (Company Fleet)
+                </p>
+                <ul className="space-y-1">
+                  {adminFleetNav.map((item) => {
+                    const Icon = item.icon;
+                    const active = pathname === item.href;
+                    return (
+                      <li key={item.href}>
+                        <Link
+                          href={item.href}
+                          className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition ${
+                            active
+                              ? "bg-sky-600 text-white shadow-sm"
+                              : "text-slate-300 hover:bg-slate-800 hover:text-white"
+                          }`}
+                        >
+                          <Icon className="w-5 h-5 shrink-0" />
+                          <span>{item.label}</span>
+                        </Link>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+
+              <div>
+                <p className="px-3 mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  ผู้ดูแลระบบ (Admin)
+                </p>
+                <ul className="space-y-1">
+                  {adminSystemNav.map((item) => {
+                    const Icon = item.icon;
+                    const active = pathname === item.href;
+                    return (
+                      <li key={item.href}>
+                        <Link
+                          href={item.href}
+                          className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition ${
+                            active
+                              ? "bg-sky-600 text-white shadow-sm"
+                              : "text-slate-300 hover:bg-slate-800 hover:text-white"
+                          }`}
+                        >
+                          <Icon className="w-5 h-5 shrink-0" />
+                          <span>{item.label}</span>
+                        </Link>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            </>
+          )}
         </nav>
 
         <div className="p-4 border-t border-slate-800 bg-slate-950/40">
@@ -219,9 +355,9 @@ export function AppShell({
                   {user.fullName}
                 </p>
                 <div className="flex items-center gap-1.5 mt-0.5">
-                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-                  <span className="text-xs text-slate-400">
-                    {user.role === "ADMIN" ? "ผู้ดูแลระบบ" : "เจ้าหน้าที่ รปภ."}
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  <span className="text-xs text-slate-400 truncate">
+                    {roleLabel}
                   </span>
                 </div>
               </div>
@@ -240,7 +376,6 @@ export function AppShell({
 
       {/* Main Content Column */}
       <div className="flex-1 flex flex-col min-w-0 pb-20 lg:pb-6">
-        {/* Top Bar */}
         <header className="sticky top-0 z-20 bg-white/95 backdrop-blur border-b border-slate-200 px-4 lg:px-8 py-3.5">
           <div className="max-w-6xl mx-auto flex items-center justify-between gap-3">
             <div className="min-w-0">

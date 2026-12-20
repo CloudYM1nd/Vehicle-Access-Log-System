@@ -55,6 +55,7 @@ export async function saveUploadedImage(
   buffer: Buffer,
   mimeType: string,
   rootDir: string = getUploadRootDir(),
+  subDir?: string,
 ): Promise<{ storagePath: string; sizeBytes: number; mimeType: string }> {
   const normalizedMime = mimeType.toLowerCase();
   validateImageUpload(normalizedMime, buffer.byteLength);
@@ -64,7 +65,9 @@ export async function saveUploadedImage(
   const year = String(now.getUTCFullYear());
   const month = String(now.getUTCMonth() + 1).padStart(2, "0");
   const filename = `${crypto.randomUUID()}${ext}`;
-  const relativePath = path.posix.join(year, month, filename);
+  const relativePath = subDir
+    ? path.posix.join(subDir, year, month, filename)
+    : path.posix.join(year, month, filename);
 
   const absolutePath = resolveSafeUploadPath(relativePath, rootDir);
   await fs.mkdir(path.dirname(absolutePath), { recursive: true });
@@ -129,7 +132,7 @@ export async function deleteStoredImage(
  * Evaluates PDPA access policy for viewing a stored photo attachment.
  */
 export function canViewAttachment(params: {
-  role: "ADMIN" | "GUARD";
+  role: "ADMIN" | "GUARD" | "STAFF";
   userId: string;
   attachmentKind: "VEHICLE_PHOTO" | "ID_CARD_PHOTO";
   logGuardInId: string;
@@ -138,6 +141,7 @@ export function canViewAttachment(params: {
   now?: Date;
 }): boolean {
   if (params.role === "ADMIN") return true;
+  if (params.role === "STAFF") return false;
   if (params.attachmentKind === "VEHICLE_PHOTO") return true;
 
   // ID_CARD_PHOTO for GUARD role: strictly controlled by PDPA setting and 12-hour shift window

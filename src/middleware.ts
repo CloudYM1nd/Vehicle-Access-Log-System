@@ -45,13 +45,19 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(loginUrl);
   }
 
-  // Protect Admin-only UI pages and APIs at the edge as defense-in-depth
+  // Admin-only routes
   const isAdminOnly =
     pathname.startsWith("/admin") ||
     pathname.startsWith("/dashboard") ||
+    pathname === "/fleet" ||
+    pathname.startsWith("/fleet/bookings") ||
+    pathname.startsWith("/fleet/maintenance") ||
+    pathname.startsWith("/fleet/reports") ||
     pathname.startsWith("/api/admin") ||
     pathname.startsWith("/api/dashboard") ||
-    pathname.startsWith("/api/reports");
+    pathname.startsWith("/api/reports") ||
+    pathname.startsWith("/api/fleet/dashboard") ||
+    pathname.startsWith("/api/fleet/reports");
 
   if (isAdminOnly && session.role !== "ADMIN") {
     if (pathname.startsWith("/api/")) {
@@ -60,7 +66,30 @@ export async function middleware(request: NextRequest) {
         { status: 403 },
       );
     }
-    return NextResponse.redirect(new URL("/check-in", request.url));
+    return NextResponse.redirect(
+      new URL(session.role === "STAFF" ? "/fleet/book" : "/check-in", request.url),
+    );
+  }
+
+  // Guardhouse visitor-log & fleet gate routes (blocked for STAFF)
+  const isGuardOrAdminOnly =
+    pathname.startsWith("/check-in") ||
+    pathname.startsWith("/inside") ||
+    pathname.startsWith("/history") ||
+    pathname.startsWith("/vehicles") ||
+    pathname.startsWith("/fleet/gate") ||
+    pathname.startsWith("/api/logs") ||
+    pathname.startsWith("/api/vehicles") ||
+    pathname.startsWith("/api/files");
+
+  if (isGuardOrAdminOnly && session.role === "STAFF") {
+    if (pathname.startsWith("/api/")) {
+      return NextResponse.json(
+        { error: "เฉพาะเจ้าหน้าที่ รปภ. หรือผู้ดูแลระบบเท่านั้น" },
+        { status: 403 },
+      );
+    }
+    return NextResponse.redirect(new URL("/fleet/book", request.url));
   }
 
   return NextResponse.next();

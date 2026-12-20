@@ -11,6 +11,7 @@ datasource db {
 enum UserRole {
   ADMIN
   GUARD
+  STAFF
 }
 
 enum VehicleType {
@@ -38,19 +39,99 @@ enum AttachmentKind {
   ID_CARD_PHOTO
 }
 
+enum CompanyVehicleStatus {
+  AVAILABLE
+  IN_USE
+  MAINTENANCE
+  RETIRED
+}
+
+enum FleetBookingStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+  IN_PROGRESS
+  COMPLETED
+}
+
+enum FleetTripStatus {
+  READY_FOR_GATE
+  IN_USE
+  RETURNED_TO_GATE
+  COMPLETED
+  CANCELLED
+}
+
+enum FleetPhotoStage {
+  PRE_TRIP
+  POST_TRIP
+  INCIDENT
+  MAINTENANCE
+}
+
+enum FleetPhotoAngle {
+  FRONT
+  BACK
+  LEFT
+  RIGHT
+  ODOMETER
+  DAMAGE
+  RECEIPT
+}
+
+enum IncidentSeverity {
+  MINOR
+  MODERATE
+  SEVERE
+}
+
+enum IncidentStatus {
+  REPORTED
+  REVIEWING
+  SENT_TO_MAINTENANCE
+  RESOLVED
+}
+
+enum MaintenanceType {
+  SCHEDULED_SERVICE
+  REPAIR
+  ACCIDENT_REPAIR
+  TIRE_BATTERY
+  OTHER
+}
+
+enum MaintenanceStatus {
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
 model User {
   id           String   @id @default(cuid())
   username     String   @unique
   passwordHash String
   fullName     String
   role         UserRole @default(GUARD)
+  department   String?
+  zoneId       String?
   isActive     Boolean  @default(true)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
+  zone           FleetZone?  @relation(fields: [zoneId], references: [id], onDelete: SetNull)
   logsCheckedIn  VehicleLog[] @relation("GuardIn")
   logsCheckedOut VehicleLog[] @relation("GuardOut")
   auditLogs      AuditLog[]
+
+  fleetBookingsRequested    FleetBooking[]     @relation("BookingRequester")
+  fleetBookingsApproved     FleetBooking[]     @relation("BookingApprover")
+  fleetTripsDriven          FleetTrip[]        @relation("TripDriver")
+  fleetTripsGuardOut        FleetTrip[]        @relation("TripGuardOut")
+  fleetTripsGuardIn         FleetTrip[]        @relation("TripGuardIn")
+  fleetIncidentsReported    FleetIncident[]    @relation("IncidentReporter")
+  fleetMaintenanceCreated   FleetMaintenance[] @relation("MaintenanceCreator")
+  fleetMaintenanceCompleted FleetMaintenance[] @relation("MaintenanceCompleter")
 }
 
 model RegisteredVehicle {
@@ -151,4 +232,217 @@ model AuditLog {
 
   @@index([createdAt])
   @@index([action])
+}
+
+// ============================================================
+// Phase 2: Company Fleet Management Module
+// ============================================================
+
+model FleetZone {
+  id          String   @id @default(cuid())
+  code        String   @unique
+  name        String
+  description String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  users       User[]
+  vehicles    CompanyVehicle[]
+  bookings    FleetBooking[]
+  trips       FleetTrip[]
+  incidents   FleetIncident[]
+  maintenance FleetMaintenance[]
+}
+
+model CompanyVehicle {
+  id                  String               @id @default(cuid())
+  zoneId              String
+  licensePlate        String
+  plateNormalized     String
+  province            String
+  vehicleType         VehicleType          @default(CAR)
+  brandModel          String
+  color               String?
+  assetCode           String?
+  status              CompanyVehicleStatus @default(AVAILABLE)
+  currentMileage      Int                  @default(0)
+  serviceIntervalKm   Int                  @default(10000)
+  nextServiceMileage  Int?
+  taxExpiryDate       DateTime?
+  prbExpiryDate       DateTime?
+  insuranceExpiryDate DateTime?
+  insuranceCompany    String?
+  notes               String?
+  isActive            Boolean              @default(true)
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
+
+  zone        FleetZone          @relation(fields: [zoneId], references: [id])
+  bookings    FleetBooking[]
+  trips       FleetTrip[]
+  incidents   FleetIncident[]
+  maintenance FleetMaintenance[]
+
+  @@unique([plateNormalized, province])
+  @@index([zoneId, status])
+  @@index([plateNormalized])
+}
+
+model FleetBooking {
+  id           String             @id @default(cuid())
+  bookingCode  String             @unique
+  vehicleId    String
+  zoneId       String
+  requesterId  String
+  purpose      String
+  destination  String
+  startTime    DateTime
+  endTime      DateTime
+  status       FleetBookingStatus @default(PENDING)
+  approverId   String?
+  approvedAt   DateTime?
+  rejectReason String?
+  notes        String?
+  createdAt    DateTime           @default(now())
+  updatedAt    DateTime           @updatedAt
+
+  vehicle   CompanyVehicle @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+  zone      FleetZone      @relation(fields: [zoneId], references: [id])
+  requester User           @relation("BookingRequester", fields: [requesterId], references: [id])
+  approver  User?          @relation("BookingApprover", fields: [approverId], references: [id])
+  trip      FleetTrip?
+
+  @@index([zoneId, status])
+  @@index([vehicleId, startTime, endTime])
+  @@index([requesterId, status])
+}
+
+model FleetTrip {
+  id              String          @id @default(cuid())
+  tripCode        String          @unique
+  vehicleId       String
+  zoneId          String
+  bookingId       String?         @unique
+  driverId        String
+  purpose         String
+  destination     String
+  status          FleetTripStatus @default(READY_FOR_GATE)
+  startMileage    Int
+  endMileage      Int?
+  distanceKm      Int?
+  fuelLevelOut    String          @default("3/4")
+  fuelLevelIn     String?
+  fuelCost        Float?
+  tollCost        Float?
+  otherCost       Float?
+  damageNotesOut  String?
+  damageNotesIn   String?
+  staffCheckoutAt DateTime        @default(now())
+  gateOutTime     DateTime?
+  guardOutId      String?
+  gateInTime      DateTime?
+  guardInId       String?
+  staffReturnAt   DateTime?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  vehicle   CompanyVehicle  @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+  zone      FleetZone       @relation(fields: [zoneId], references: [id])
+  booking   FleetBooking?   @relation(fields: [bookingId], references: [id], onDelete: SetNull)
+  driver    User            @relation("TripDriver", fields: [driverId], references: [id])
+  guardOut  User?           @relation("TripGuardOut", fields: [guardOutId], references: [id])
+  guardIn   User?           @relation("TripGuardIn", fields: [guardInId], references: [id])
+  photos    FleetPhoto[]
+  incidents FleetIncident[]
+
+  @@index([zoneId, status])
+  @@index([vehicleId, status])
+  @@index([driverId, status])
+  @@index([staffCheckoutAt])
+}
+
+model FleetPhoto {
+  id            String          @id @default(cuid())
+  tripId        String?
+  incidentId    String?
+  maintenanceId String?
+  stage         FleetPhotoStage
+  angle         FleetPhotoAngle
+  storagePath   String
+  mimeType      String
+  sizeBytes     Int
+  caption       String?
+  createdAt     DateTime        @default(now())
+
+  trip        FleetTrip?        @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  incident    FleetIncident?    @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  maintenance FleetMaintenance? @relation(fields: [maintenanceId], references: [id], onDelete: Cascade)
+
+  @@index([tripId, stage])
+  @@index([incidentId])
+  @@index([maintenanceId])
+}
+
+model FleetIncident {
+  id               String           @id @default(cuid())
+  incidentCode     String           @unique
+  vehicleId        String
+  zoneId           String
+  tripId           String?
+  reporterId       String
+  occurredAt       DateTime         @default(now())
+  location         String
+  severity         IncidentSeverity @default(MINOR)
+  description      String
+  otherPartyInfo   String?
+  insuranceClaimNo String?
+  canDrive         Boolean          @default(true)
+  status           IncidentStatus   @default(REPORTED)
+  maintenanceId    String?
+  resolvedNote     String?
+  resolvedAt       DateTime?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  vehicle     CompanyVehicle    @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+  zone        FleetZone         @relation(fields: [zoneId], references: [id])
+  trip        FleetTrip?        @relation(fields: [tripId], references: [id], onDelete: SetNull)
+  reporter    User              @relation("IncidentReporter", fields: [reporterId], references: [id])
+  maintenance FleetMaintenance? @relation(fields: [maintenanceId], references: [id], onDelete: SetNull)
+  photos      FleetPhoto[]
+
+  @@index([zoneId, status])
+  @@index([vehicleId])
+}
+
+model FleetMaintenance {
+  id               String            @id @default(cuid())
+  maintenanceCode  String            @unique
+  vehicleId        String
+  zoneId           String
+  type             MaintenanceType   @default(REPAIR)
+  vendorName       String
+  description      String
+  mileageAtService Int
+  sentAt           DateTime          @default(now())
+  expectedReturnAt DateTime?
+  completedAt      DateTime?
+  cost             Float?
+  status           MaintenanceStatus @default(IN_PROGRESS)
+  createdById      String
+  completedById    String?
+  notes            String?
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+
+  vehicle     CompanyVehicle  @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+  zone        FleetZone       @relation(fields: [zoneId], references: [id])
+  createdBy   User            @relation("MaintenanceCreator", fields: [createdById], references: [id])
+  completedBy User?           @relation("MaintenanceCompleter", fields: [completedById], references: [id])
+  incidents   FleetIncident[]
+  photos      FleetPhoto[]
+
+  @@index([zoneId, status])
+  @@index([vehicleId, status])
 }

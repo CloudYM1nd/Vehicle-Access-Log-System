@@ -15,12 +15,16 @@ export async function GET() {
       username: true,
       fullName: true,
       role: true,
+      department: true,
+      zoneId: true,
+      zone: { select: { id: true, code: true, name: true } },
       isActive: true,
       createdAt: true,
       _count: {
         select: {
           logsCheckedIn: true,
           logsCheckedOut: true,
+          fleetTripsDriven: true,
         },
       },
     },
@@ -53,6 +57,11 @@ export async function POST(request: Request) {
       );
     }
 
+    // Zone Admins can only assign users to their own zone (cannot create Super Admins)
+    const assignedZoneId = session.zoneId
+      ? session.zoneId
+      : parsed.data.zoneId || null;
+
     const passwordHash = await hashPassword(parsed.data.password);
     const created = await prisma.user.create({
       data: {
@@ -60,6 +69,8 @@ export async function POST(request: Request) {
         fullName: parsed.data.fullName,
         passwordHash,
         role: parsed.data.role,
+        department: parsed.data.department || null,
+        zoneId: assignedZoneId,
         isActive: parsed.data.isActive ?? true,
       },
       select: {
@@ -67,6 +78,9 @@ export async function POST(request: Request) {
         username: true,
         fullName: true,
         role: true,
+        department: true,
+        zoneId: true,
+        zone: { select: { id: true, name: true } },
         isActive: true,
         createdAt: true,
       },
@@ -77,7 +91,7 @@ export async function POST(request: Request) {
       actorName: session.fullName,
       action: "CREATE_USER",
       targetId: created.id,
-      details: `สร้างบัญชีผู้ใช้ ${created.username} (${created.fullName}) บทบาท ${created.role}`,
+      details: `สร้างบัญชีผู้ใช้ ${created.username} (${created.fullName}) บทบาท ${created.role}${created.zone ? ` โซน ${created.zone.name}` : ""}`,
     });
 
     return NextResponse.json({ item: created }, { status: 201 });

@@ -17,6 +17,7 @@ export async function POST(request: Request) {
 
     const user = await prisma.user.findUnique({
       where: { username: parsed.data.username },
+      include: { zone: { select: { name: true } } },
     });
 
     if (!user || !user.isActive) {
@@ -34,28 +35,26 @@ export async function POST(request: Request) {
       );
     }
 
-    await createSession({
+    const payload = {
       userId: user.id,
       username: user.username,
       fullName: user.fullName,
       role: user.role,
-    });
+      department: user.department,
+      zoneId: user.zoneId,
+      zoneName: user.zone?.name ?? null,
+    };
+
+    await createSession(payload);
 
     await recordAuditLog({
       userId: user.id,
       actorName: user.fullName,
       action: "LOGIN",
-      details: `เข้าสู่ระบบด้วยบทบาท ${user.role}`,
+      details: `เข้าสู่ระบบด้วยบทบาท ${user.role}${user.zone?.name ? ` (${user.zone.name})` : ""}`,
     });
 
-    return NextResponse.json({
-      user: {
-        userId: user.id,
-        username: user.username,
-        fullName: user.fullName,
-        role: user.role,
-      },
-    });
+    return NextResponse.json({ user: payload });
   } catch (err) {
     console.error("[auth/login] Error:", err);
     return NextResponse.json(

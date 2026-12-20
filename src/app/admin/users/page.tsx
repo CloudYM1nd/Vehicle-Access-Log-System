@@ -1,24 +1,46 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Plus, Shield, UserCheck, Power, KeyRound, X, CheckCircle2 } from "lucide-react";
+import {
+  Plus,
+  Shield,
+  UserCheck,
+  Briefcase,
+  Power,
+  KeyRound,
+  X,
+  CheckCircle2,
+  MapPin,
+} from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { COMMON_OFFICE_DEPARTMENTS } from "@/lib/constants";
+
+interface FleetZoneOption {
+  id: string;
+  code: string;
+  name: string;
+}
 
 interface AdminUserItem {
   id: string;
   username: string;
   fullName: string;
-  role: "ADMIN" | "GUARD";
+  role: "ADMIN" | "GUARD" | "STAFF";
+  department?: string | null;
+  zoneId?: string | null;
+  zone?: { id: string; code: string; name: string } | null;
   isActive: boolean;
   createdAt: string;
   _count: {
     logsCheckedIn: number;
     logsCheckedOut: number;
+    fleetTripsDriven: number;
   };
 }
 
 export default function AdminUsersPage() {
   const [users, setUsers] = useState<AdminUserItem[]>([]);
+  const [zones, setZones] = useState<FleetZoneOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -26,20 +48,29 @@ export default function AdminUsersPage() {
   const [username, setUsername] = useState("");
   const [fullName, setFullName] = useState("");
   const [password, setPassword] = useState("");
-  const [role, setRole] = useState<"GUARD" | "ADMIN">("GUARD");
+  const [role, setRole] = useState<"GUARD" | "ADMIN" | "STAFF">("STAFF");
+  const [department, setDepartment] = useState("");
+  const [zoneId, setZoneId] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   const [resetTarget, setResetTarget] = useState<AdminUserItem | null>(null);
   const [newPassword, setNewPassword] = useState("");
 
-  const fetchUsers = useCallback(async () => {
+  const fetchAll = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch("/api/admin/users");
-      if (res.ok) {
-        const data = await res.json();
-        setUsers(data.items || []);
+      const [uRes, zRes] = await Promise.all([
+        fetch("/api/admin/users"),
+        fetch("/api/fleet/zones"),
+      ]);
+      if (uRes.ok) {
+        const d = await uRes.json();
+        setUsers(d.items || []);
+      }
+      if (zRes.ok) {
+        const z = await zRes.json();
+        setZones(z.items || []);
       }
     } finally {
       setLoading(false);
@@ -47,8 +78,8 @@ export default function AdminUsersPage() {
   }, []);
 
   useEffect(() => {
-    fetchUsers();
-  }, [fetchUsers]);
+    fetchAll();
+  }, [fetchAll]);
 
   async function handleCreateUser(e: React.FormEvent) {
     e.preventDefault();
@@ -58,7 +89,14 @@ export default function AdminUsersPage() {
       const res = await fetch("/api/admin/users", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username, fullName, password, role }),
+        body: JSON.stringify({
+          username,
+          fullName,
+          password,
+          role,
+          department: department.trim() || null,
+          zoneId: zoneId || null,
+        }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -70,8 +108,10 @@ export default function AdminUsersPage() {
       setUsername("");
       setFullName("");
       setPassword("");
-      setRole("GUARD");
-      fetchUsers();
+      setDepartment("");
+      setZoneId("");
+      setRole("STAFF");
+      fetchAll();
     } finally {
       setSaving(false);
     }
@@ -88,7 +128,7 @@ export default function AdminUsersPage() {
       setToast(
         `${!u.isActive ? "เปิดใช้งาน" : "ระงับการใช้งาน"} บัญชี ${u.username} แล้ว`,
       );
-      fetchUsers();
+      fetchAll();
     } else {
       setToast(data.error || "อัปเดตไม่สำเร็จ");
     }
@@ -119,8 +159,8 @@ export default function AdminUsersPage() {
 
   return (
     <AppShell
-      title="จัดการบัญชีผู้ใช้งาน (รปภ. & Admin)"
-      subtitle="กำหนดสิทธิ์การเข้าถึงตามกะปฏิบัติงานเพื่อความปลอดภัยและตรวจสอบความรับผิดชอบ"
+      title="จัดการบัญชีผู้ใช้งาน (รปภ. / พนักงาน / Admin ประจำโซน)"
+      subtitle="สร้างบัญชีพนักงานสำหรับเบิกรถบริษัท และกำหนดโซนรถที่ Admin แต่ละคนดูแล"
       headerAction={
         <button
           type="button"
@@ -159,7 +199,8 @@ export default function AdminUsersPage() {
                 <tr className="bg-slate-50 border-b border-slate-200 text-xs font-bold text-slate-600">
                   <th className="py-3 px-4">ชื่อผู้ใช้ / ชื่อ-นามสกุล</th>
                   <th className="py-3 px-4">บทบาท (Role)</th>
-                  <th className="py-3 px-4">สถิติการบันทึก</th>
+                  <th className="py-3 px-4">โซนรถ / แผนก</th>
+                  <th className="py-3 px-4">สถิติการใช้งาน</th>
                   <th className="py-3 px-4">สถานะ</th>
                   <th className="py-3 px-4 text-right">จัดการ</th>
                 </tr>
@@ -167,7 +208,7 @@ export default function AdminUsersPage() {
               <tbody className="divide-y divide-slate-100">
                 {loading && users.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="py-8 text-center text-slate-400">
+                    <td colSpan={6} className="py-8 text-center text-slate-400">
                       กำลังโหลดรายชื่อผู้ใช้...
                     </td>
                   </tr>
@@ -185,20 +226,48 @@ export default function AdminUsersPage() {
                           className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold ${
                             u.role === "ADMIN"
                               ? "bg-indigo-100 text-indigo-800"
-                              : "bg-sky-100 text-sky-800"
+                              : u.role === "STAFF"
+                                ? "bg-emerald-100 text-emerald-800"
+                                : "bg-sky-100 text-sky-800"
                           }`}
                         >
                           {u.role === "ADMIN" ? (
                             <Shield className="w-3.5 h-3.5" />
+                          ) : u.role === "STAFF" ? (
+                            <Briefcase className="w-3.5 h-3.5" />
                           ) : (
                             <UserCheck className="w-3.5 h-3.5" />
                           )}
-                          {u.role === "ADMIN" ? "ผู้ดูแลระบบ" : "เจ้าหน้าที่ รปภ."}
+                          {u.role === "ADMIN"
+                            ? u.zone
+                              ? "Admin โซน"
+                              : "Super Admin"
+                            : u.role === "STAFF"
+                              ? "พนักงาน (Staff)"
+                              : "เจ้าหน้าที่ รปภ."}
                         </span>
                       </td>
                       <td className="py-3 px-4 text-xs text-slate-600">
-                        เข้า {u._count.logsCheckedIn} • ออก{" "}
-                        {u._count.logsCheckedOut}
+                        {u.zone ? (
+                          <span className="inline-flex items-center gap-1 font-semibold text-slate-800">
+                            <MapPin className="w-3.5 h-3.5 text-sky-600" />
+                            {u.zone.name}
+                          </span>
+                        ) : u.role === "ADMIN" ? (
+                          <span className="text-indigo-700 font-semibold">
+                            ทุกโซน (Super Admin)
+                          </span>
+                        ) : (
+                          <span>-</span>
+                        )}
+                        {u.department && (
+                          <p className="text-slate-400 mt-0.5">{u.department}</p>
+                        )}
+                      </td>
+                      <td className="py-3 px-4 text-xs text-slate-600">
+                        {u.role === "STAFF"
+                          ? `เบิกรถบริษัท ${u._count.fleetTripsDriven} ทริป`
+                          : `บันทึกป้อม เข้า ${u._count.logsCheckedIn} • ออก ${u._count.logsCheckedOut}`}
                       </td>
                       <td className="py-3 px-4">
                         <span
@@ -270,7 +339,7 @@ export default function AdminUsersPage() {
                   required
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
-                  placeholder="เช่น guard03"
+                  placeholder="เช่น staff03, guard03 หรือ admin_plant"
                   className="w-full h-11 px-3.5 rounded-xl border border-slate-300 text-sm outline-none focus:border-sky-600"
                 />
               </div>
@@ -283,7 +352,7 @@ export default function AdminUsersPage() {
                   required
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
-                  placeholder="เช่น รปภ. มานะ รักษาการณ์"
+                  placeholder="เช่น คุณสมหญิง ฝ่ายขาย"
                   className="w-full h-11 px-3.5 rounded-xl border border-slate-300 text-sm outline-none focus:border-sky-600"
                 />
               </div>
@@ -300,18 +369,60 @@ export default function AdminUsersPage() {
                   className="w-full h-11 px-3.5 rounded-xl border border-slate-300 text-sm outline-none focus:border-sky-600"
                 />
               </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    บทบาท (Role)
+                  </label>
+                  <select
+                    value={role}
+                    onChange={(e) =>
+                      setRole(e.target.value as "GUARD" | "ADMIN" | "STAFF")
+                    }
+                    className="w-full h-11 px-3 rounded-xl border border-slate-300 bg-white text-sm outline-none"
+                  >
+                    <option value="STAFF">พนักงานเบิกรถ (STAFF)</option>
+                    <option value="GUARD">เจ้าหน้าที่ รปภ. (GUARD)</option>
+                    <option value="ADMIN">ผู้ดูแลระบบ (ADMIN)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    โซนรถที่สังกัด/ดูแล
+                  </label>
+                  <select
+                    value={zoneId}
+                    onChange={(e) => setZoneId(e.target.value)}
+                    className="w-full h-11 px-3 rounded-xl border border-slate-300 bg-white text-sm outline-none"
+                  >
+                    <option value="">
+                      {role === "ADMIN" ? "ทุกโซน (Super Admin)" : "ไม่ระบุโซน"}
+                    </option>
+                    {zones.map((z) => (
+                      <option key={z.id} value={z.id}>
+                        {z.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">
-                  บทบาท (Role)
+                  แผนก / หน่วยงาน
                 </label>
-                <select
-                  value={role}
-                  onChange={(e) => setRole(e.target.value as "GUARD" | "ADMIN")}
-                  className="w-full h-11 px-3 rounded-xl border border-slate-300 bg-white text-sm outline-none"
-                >
-                  <option value="GUARD">เจ้าหน้าที่ รปภ. (GUARD)</option>
-                  <option value="ADMIN">ผู้ดูแลระบบ (ADMIN)</option>
-                </select>
+                <input
+                  type="text"
+                  list="user-dept-list"
+                  value={department}
+                  onChange={(e) => setDepartment(e.target.value)}
+                  placeholder="เช่น ฝ่ายขายและการตลาด"
+                  className="w-full h-11 px-3.5 rounded-xl border border-slate-300 text-sm outline-none focus:border-sky-600"
+                />
+                <datalist id="user-dept-list">
+                  {COMMON_OFFICE_DEPARTMENTS.map((d) => (
+                    <option key={d} value={d} />
+                  ))}
+                </datalist>
               </div>
               <div className="flex items-center gap-2 pt-2">
                 <button

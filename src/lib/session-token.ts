@@ -2,11 +2,16 @@ import { SignJWT, jwtVerify } from "jose";
 
 export const SESSION_COOKIE_NAME = "val_session";
 
+export type AppUserRole = "ADMIN" | "GUARD" | "STAFF";
+
 export interface SessionPayload {
   userId: string;
   username: string;
   fullName: string;
-  role: "ADMIN" | "GUARD";
+  role: AppUserRole;
+  department?: string | null;
+  zoneId?: string | null;
+  zoneName?: string | null;
 }
 
 function getSecretKey(): Uint8Array {
@@ -35,7 +40,9 @@ export async function verifySessionToken(
       typeof payload.userId !== "string" ||
       typeof payload.username !== "string" ||
       typeof payload.fullName !== "string" ||
-      (payload.role !== "ADMIN" && payload.role !== "GUARD")
+      (payload.role !== "ADMIN" &&
+        payload.role !== "GUARD" &&
+        payload.role !== "STAFF")
     ) {
       return null;
     }
@@ -44,6 +51,10 @@ export async function verifySessionToken(
       username: payload.username,
       fullName: payload.fullName,
       role: payload.role,
+      department:
+        typeof payload.department === "string" ? payload.department : null,
+      zoneId: typeof payload.zoneId === "string" ? payload.zoneId : null,
+      zoneName: typeof payload.zoneName === "string" ? payload.zoneName : null,
     };
   } catch {
     return null;

@@ -291,7 +291,228 @@ async function main() {
     });
   }
 
-  console.log("[seed] Done! Default logins: admin/admin1234 and guard01/guard1234");
+  // 5. Phase 2 — Seed Fleet Zones, Staff & Zone Admin accounts, and Company Vehicles
+  const zoneHq = await prisma.fleetZone.upsert({
+    where: { code: "HQ" },
+    update: {},
+    create: {
+      code: "HQ",
+      name: "โซนสำนักงานใหญ่ (HQ)",
+      description: "รถส่วนกลางและรถผู้บริหารประจำอาคารสำนักงานใหญ่",
+    },
+  });
+
+  const zonePlant = await prisma.fleetZone.upsert({
+    where: { code: "PLANT_A" },
+    update: {},
+    create: {
+      code: "PLANT_A",
+      name: "โซนโรงงาน / คลังสินค้า",
+      description: "รถกระบะและรถขนส่งประจำโรงงานและคลังสินค้า",
+    },
+  });
+
+  const staffHash = await bcrypt.hash("staff1234", 10);
+
+  await prisma.user.upsert({
+    where: { username: "admin_hq" },
+    update: {},
+    create: {
+      username: "admin_hq",
+      passwordHash: adminHash,
+      fullName: "ผู้ดูแลรถโซนสำนักงานใหญ่",
+      role: "ADMIN",
+      department: "ฝ่ายธุรการ / ยานพาหนะ",
+      zoneId: zoneHq.id,
+      isActive: true,
+    },
+  });
+
+  const staff1 = await prisma.user.upsert({
+    where: { username: "staff01" },
+    update: {},
+    create: {
+      username: "staff01",
+      passwordHash: staffHash,
+      fullName: "คุณธนกฤต พนักงานขาย",
+      role: "STAFF",
+      department: "ฝ่ายขายและการตลาด",
+      zoneId: zoneHq.id,
+      isActive: true,
+    },
+  });
+
+  await prisma.user.upsert({
+    where: { username: "staff02" },
+    update: {},
+    create: {
+      username: "staff02",
+      passwordHash: staffHash,
+      fullName: "คุณปิยะนุช วิศวกรโครงการ",
+      role: "STAFF",
+      department: "ฝ่ายวิศวกรรม / อาคารสถานที่",
+      zoneId: zonePlant.id,
+      isActive: true,
+    },
+  });
+
+  const existingFleetCount = await prisma.companyVehicle.count();
+  if (existingFleetCount === 0) {
+    const now = new Date();
+    const daysFromNow = (d: number) =>
+      new Date(now.getTime() + d * 24 * 60 * 60 * 1000);
+    const dateKey = getBangkokDateKey(now);
+
+    const fleetCar1 = await prisma.companyVehicle.create({
+      data: {
+        zoneId: zoneHq.id,
+        licensePlate: "กท 5001",
+        plateNormalized: normalizeLicensePlate("กท 5001"),
+        province: "กรุงเทพมหานคร",
+        vehicleType: "CAR",
+        brandModel: "Toyota Corolla Altis 1.8",
+        color: "บรอนซ์เงิน",
+        assetCode: "FLEET-HQ-01",
+        status: "AVAILABLE",
+        currentMileage: 49350,
+        serviceIntervalKm: 10000,
+        nextServiceMileage: 50000, // Near service due alert!
+        taxExpiryDate: daysFromNow(18), // Expiring soon alert!
+        prbExpiryDate: daysFromNow(18),
+        insuranceExpiryDate: daysFromNow(140),
+        insuranceCompany: "วิริยะประกันภัย ชั้น 1",
+        notes: "รถส่วนกลางสำหรับออกไปพบลูกค้า/ประชุมภายนอก",
+      },
+    });
+
+    await prisma.companyVehicle.create({
+      data: {
+        zoneId: zoneHq.id,
+        licensePlate: "ฮท 8020",
+        plateNormalized: normalizeLicensePlate("ฮท 8020"),
+        province: "กรุงเทพมหานคร",
+        vehicleType: "PICKUP_TRUCK",
+        brandModel: "Toyota Commuter Van",
+        color: "ขาว",
+        assetCode: "FLEET-HQ-02",
+        status: "AVAILABLE",
+        currentMileage: 82400,
+        serviceIntervalKm: 10000,
+        nextServiceMileage: 90000,
+        taxExpiryDate: daysFromNow(210),
+        prbExpiryDate: daysFromNow(210),
+        insuranceExpiryDate: daysFromNow(180),
+        insuranceCompany: "กรุงเทพประกันภัย ชั้น 1",
+        notes: "รถตู้รับส่งทีมงาน/ดูงานต่างจังหวัด",
+      },
+    });
+
+    const fleetPlantTruck = await prisma.companyVehicle.create({
+      data: {
+        zoneId: zonePlant.id,
+        licensePlate: "บธ 4520",
+        plateNormalized: normalizeLicensePlate("บธ 4520"),
+        province: "นนทบุรี",
+        vehicleType: "PICKUP_TRUCK",
+        brandModel: "Toyota Hilux Revo Smart Cab",
+        color: "ขาว",
+        assetCode: "FLEET-PL-01",
+        status: "AVAILABLE",
+        currentMileage: 64120,
+        serviceIntervalKm: 10000,
+        nextServiceMileage: 70000,
+        taxExpiryDate: daysFromNow(95),
+        prbExpiryDate: daysFromNow(95),
+        insuranceExpiryDate: daysFromNow(95),
+        insuranceCompany: "ทิพยประกันภัย ชั้น 1",
+      },
+    });
+
+    const fleetMaintenanceCar = await prisma.companyVehicle.create({
+      data: {
+        zoneId: zoneHq.id,
+        licensePlate: "กท 5009",
+        plateNormalized: normalizeLicensePlate("กท 5009"),
+        province: "กรุงเทพมหานคร",
+        vehicleType: "CAR",
+        brandModel: "Honda City e:HEV",
+        color: "เทา",
+        assetCode: "FLEET-HQ-03",
+        status: "MAINTENANCE",
+        currentMileage: 31200,
+        serviceIntervalKm: 10000,
+        nextServiceMileage: 40000,
+        taxExpiryDate: daysFromNow(160),
+        prbExpiryDate: daysFromNow(160),
+        insuranceExpiryDate: daysFromNow(160),
+        insuranceCompany: "วิริยะประกันภัย ชั้น 1",
+        notes: "ส่งซ่อมระบบเบรกและเช็กระยะ 30,000 กม.",
+      },
+    });
+
+    await prisma.fleetMaintenance.create({
+      data: {
+        maintenanceCode: `MNT-${dateKey}-001`,
+        vehicleId: fleetMaintenanceCar.id,
+        zoneId: zoneHq.id,
+        type: "SCHEDULED_SERVICE",
+        vendorName: "ศูนย์บริการฮอนด้า พระราม 9",
+        description: "เช็กระยะ 30,000 กม. และตรวจเช็กผ้าเบรกหน้า",
+        mileageAtService: 31200,
+        expectedReturnAt: daysFromNow(2),
+        status: "IN_PROGRESS",
+        createdById: admin.id,
+      },
+    });
+
+    await prisma.dailySequence.upsert({
+      where: { dateKey: `MNT-${dateKey}` },
+      update: { lastNumber: 1 },
+      create: { dateKey: `MNT-${dateKey}`, lastNumber: 1 },
+    });
+
+    // Sample approved booking ready for Staff pickup demo
+    await prisma.fleetBooking.create({
+      data: {
+        bookingCode: `BK-${dateKey}-001`,
+        vehicleId: fleetCar1.id,
+        zoneId: zoneHq.id,
+        requesterId: staff1.id,
+        purpose: "เข้าพบลูกค้าและนำเสนอโครงการ",
+        destination: "นิคมอุตสาหกรรมอมตะซิตี้ ชลบุรี",
+        startTime: new Date(now.getTime() + 30 * 60 * 1000),
+        endTime: new Date(now.getTime() + 5 * 60 * 60 * 1000),
+        status: "APPROVED",
+        approverId: admin.id,
+        approvedAt: now,
+      },
+    });
+
+    // Sample pending booking awaiting Admin approval
+    await prisma.fleetBooking.create({
+      data: {
+        bookingCode: `BK-${dateKey}-002`,
+        vehicleId: fleetPlantTruck.id,
+        zoneId: zonePlant.id,
+        requesterId: staff1.id,
+        purpose: "ขนอุปกรณ์ตรวจสอบหน้างาน",
+        destination: "คลังสินค้าบางนา กม.18",
+        startTime: daysFromNow(1),
+        endTime: new Date(daysFromNow(1).getTime() + 6 * 60 * 60 * 1000),
+        status: "PENDING",
+      },
+    });
+
+    await prisma.dailySequence.upsert({
+      where: { dateKey: `BK-${dateKey}` },
+      update: { lastNumber: 2 },
+      create: { dateKey: `BK-${dateKey}`, lastNumber: 2 },
+    });
+  }
+
+  console.log(
+    "[seed] Done! Logins: admin/admin1234, admin_hq/admin1234, guard01/guard1234, staff01/staff1234",
+  );
 }
 
 main()

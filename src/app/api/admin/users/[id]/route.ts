@@ -22,7 +22,6 @@ export async function PATCH(
       );
     }
 
-    // Prevent admin from locking themselves out
     if (id === session.userId) {
       if (parsed.data.isActive === false) {
         return NextResponse.json(
@@ -46,6 +45,12 @@ export async function PATCH(
     const data: Record<string, unknown> = {};
     if (parsed.data.fullName !== undefined) data.fullName = parsed.data.fullName;
     if (parsed.data.role !== undefined) data.role = parsed.data.role;
+    if (parsed.data.department !== undefined) {
+      data.department = parsed.data.department || null;
+    }
+    if (parsed.data.zoneId !== undefined && !session.zoneId) {
+      data.zoneId = parsed.data.zoneId || null;
+    }
     if (parsed.data.isActive !== undefined) data.isActive = parsed.data.isActive;
     if (parsed.data.password) {
       data.passwordHash = await hashPassword(parsed.data.password);
@@ -59,6 +64,9 @@ export async function PATCH(
         username: true,
         fullName: true,
         role: true,
+        department: true,
+        zoneId: true,
+        zone: { select: { id: true, name: true } },
         isActive: true,
         createdAt: true,
       },

@@ -9,5 +9,8 @@ export default async function HomePage() {
   if (session.role === "ADMIN") {
     redirect("/dashboard");
   }
+  if (session.role === "STAFF") {
+    redirect("/fleet/book");
+  }
   redirect("/check-in");
 }
