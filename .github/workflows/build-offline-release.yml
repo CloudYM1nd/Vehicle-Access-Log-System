@@ -1,0 +1,144 @@
+name: Build Offline Windows Bundle (CI/CD)
+
+on:
+  push:
+    branches: ["main"]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-win64-offline:
+    name: Test & Build Windows Offline Bundle (Node 26)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 26 LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: "26"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Prisma Client (Windows engine)
+        run: npx prisma generate
+
+      - name: Run Unit Tests (Vitest)
+        run: npm run test
+
+      - name: Run TypeScript Typecheck
+        run: npm run typecheck
+
+      - name: Run ESLint
+        run: npm run lint
+
+      - name: Build Next.js Production Standalone
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: npm run build
+
+      - name: Bundle standalone database seed script (prisma/seed.cjs)
+        run: npx esbuild prisma/seed.ts --bundle --platform=node --external:@prisma/client --outfile=prisma/seed.cjs
+
+      - name: Assemble 100% offline Windows deployment bundle
+        run: |
+          if (Test-Path "dist-offline") { Remove-Item -Recurse -Force "dist-offline" }
+
+          # Copy entire Next.js standalone output (including hidden .next folder)
+          Copy-Item -Path ".next/standalone" -Destination "dist-offline" -Recurse -Force
+
+          # Static assets and public folder
+          New-Item -ItemType Directory -Force -Path "dist-offline/.next/static" | Out-Null
+          Copy-Item -Path ".next/static/*" -Destination "dist-offline/.next/static" -Recurse -Force
+          Copy-Item -Path "public" -Destination "dist-offline/public" -Recurse -Force
+
+          # Prisma schema, pre-bundled seed, and Windows query engine
+          New-Item -ItemType Directory -Force -Path "dist-offline/prisma" | Out-Null
+          Copy-Item -Path "prisma/schema.prisma" -Destination "dist-offline/prisma/schema.prisma" -Force
+          Copy-Item -Path "prisma/seed.cjs" -Destination "dist-offline/prisma/seed.cjs" -Force
+          New-Item -ItemType Directory -Force -Path "dist-offline/node_modules" | Out-Null
+          Copy-Item -Path "node_modules/.prisma" -Destination "dist-offline/node_modules/.prisma" -Recurse -Force
+          Copy-Item -Path "node_modules/@prisma" -Destination "dist-offline/node_modules/@prisma" -Recurse -Force
+
+          # Self-contained offline Prisma CLI (for offline `prisma db push` on air-gapped VM)
+          New-Item -ItemType Directory -Force -Path "dist-offline/prisma-cli" | Out-Null
+          Push-Location "dist-offline/prisma-cli"
+          npm init -y | Out-Null
+          npm install --no-audit --no-fund prisma@6.19.3
+          Pop-Location
+
+          # Windows deployment scripts, config samples, and docs
+          New-Item -ItemType Directory -Force -Path "dist-offline/scripts/windows" | Out-Null
+          Copy-Item -Path "scripts/windows/*" -Destination "dist-offline/scripts/windows" -Recurse -Force
+          Copy-Item -Path ".env.example" -Destination "dist-offline/.env.example" -Force
+          Copy-Item -Path "Caddyfile" -Destination "dist-offline/Caddyfile" -Force
+          Copy-Item -Path "README.md" -Destination "dist-offline/README.md" -Force
+          New-Item -ItemType Directory -Force -Path "dist-offline/docs" | Out-Null
+          Copy-Item -Path "docs/WINDOWS_VM_DEPLOYMENT.md" -Destination "dist-offline/docs/WINDOWS_VM_DEPLOYMENT.md" -Force
+
+          # Stamp build metadata
+          $nodeVer = (node -v)
+          $buildTime = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+          @(
+            "BuildRef=$($env:GITHUB_REF_NAME)"
+            "CommitSHA=$($env:GITHUB_SHA)"
+            "BuildTimeUTC=$buildTime"
+            "NodeVersion=$nodeVer"
+          ) | Set-Content -Path "dist-offline/VERSION.txt" -Encoding utf8
+
+      - name: Smoke test offline bundle contents
+        run: |
+          $required = @(
+            "dist-offline/server.js",
+            "dist-offline/prisma/schema.prisma",
+            "dist-offline/prisma/seed.cjs",
+            "dist-offline/prisma-cli/node_modules/prisma/build/index.js",
+            "dist-offline/scripts/windows/deploy-offline.ps1",
+            "dist-offline/VERSION.txt"
+          )
+          foreach ($f in $required) {
+            if (-not (Test-Path $f)) {
+              throw "Missing required offline bundle file: $f"
+            }
+          }
+          Write-Host "Verifying bundled offline Prisma CLI..."
+          node dist-offline/prisma-cli/node_modules/prisma/build/index.js --version
+          Get-Content dist-offline/VERSION.txt
+
+      - name: Package offline ZIP archive
+        run: |
+          if (Test-Path "vehicle-access-log-win64-offline.zip") {
+            Remove-Item -Force "vehicle-access-log-win64-offline.zip"
+          }
+          Push-Location "dist-offline"
+          7z a -tzip -mx=5 ../vehicle-access-log-win64-offline.zip *
+          Pop-Location
+          Get-Item "vehicle-access-log-win64-offline.zip" | Select-Object Name, Length
+
+      - name: Upload Offline Windows Bundle Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vehicle-access-log-win64-offline
+          path: |
+            vehicle-access-log-win64-offline.zip
+            scripts/windows/deploy-offline.ps1
+          retention-days: 90
+
+      - name: Publish GitHub Release (on v* tags)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            vehicle-access-log-win64-offline.zip
+            scripts/windows/deploy-offline.ps1
+          generate_release_notes: true

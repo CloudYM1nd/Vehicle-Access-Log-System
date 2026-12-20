@@ -1,6 +1,6 @@
 # คู่มือติดตั้งระบบบันทึกรถเข้า-ออกบน Windows Server VM
 
-เอกสารนี้อธิบายขั้นตอนการนำระบบ **Vehicle Access Log System** ไปติดตั้งและใช้งานจริงบน **Windows Server VM** ภายในเครือข่ายบริษัท (On-Premise) ครบทั้ง 2 รูปแบบ
+เอกสารนี้อธิบายขั้นตอนการนำระบบ **Vehicle Access Log System** ไปติดตั้งและอัปเดตบน **Windows Server VM** ภายในเครือข่ายบริษัท (On-Premise) ครบทั้งแบบ **VM ปิดอินเทอร์เน็ต (Air-Gapped / Offline Bundle CI/CD)**, แบบ **Docker Compose**, และแบบ **Native Windows**
 
 ---
 
@@ -10,9 +10,34 @@
 | --- | --- | --- |
 | **OS** | Windows Server 2019 / 2022 | Windows Server 2022 |
 | **CPU** | 2 vCPU | 4 vCPU |
-| **RAM** | 4 GB (แบบ Native) / 8 GB (แบบ Docker) | 8 GB |
+| **RAM** | 4 GB (แบบ Native/Offline) / 8 GB (แบบ Docker) | 8 GB |
 | **Disk** | 50 GB SSD | 100 GB SSD (แยกไดรฟ์ข้อมูล `D:\`) |
-| **Network** | เปิดพอร์ต `80` / `443` ภายใน LAN/Wi-Fi ป้อม รปภ. | ไม่จำเป็นต้องออกอินเทอร์เน็ต |
+| **Network** | เปิดพอร์ต `3000` หรือ `80`/`443` ภายใน LAN/Wi-Fi ป้อม รปภ. | ไม่จำเป็นต้องออกอินเทอร์เน็ต |
+
+---
+
+## วิธีที่ 0 (แนะนำสำหรับ VM ที่ออกอินเทอร์เน็ตไม่ได้): Offline Bundle CI/CD
+
+วิธีนี้ **ไม่ต้องต่ออินเทอร์เน็ตบน VM, ไม่ต้องลง Git และไม่ต้องรัน `npm install` บน VM เลย**
+
+### สิ่งที่ติดตั้งครั้งเดียวบน Windows Server VM
+1. **Node.js 26 LTS** (`node-v26.x.x-x64.msi`)
+2. **PostgreSQL 16 / 17 / 18** (ตอนติดตั้งติ๊กเอา *Stack Builder* ออก, จำรหัสผ่าน user `postgres`)
+3. **NSSM** — แตกไฟล์เอาเฉพาะ `win64\nssm.exe` ไปวางไว้ที่ `C:\Tools\nssm\nssm.exe`
+
+### ขั้นตอนดาวน์โหลดจาก GitHub Actions และติดตั้งลง VM
+1. บนเครื่องที่มีอินเทอร์เน็ต เปิดหน้า GitHub Repo -> แท็บ **Actions** -> เลือก Workflow **"Build Offline Windows Bundle (CI/CD)"** (รันล่าสุดที่สีเขียว) -> ดาวน์โหลด Artifact ชื่อ **`vehicle-access-log-win64-offline`**
+   *(หากต้องการสั่งสร้างใหม่เมื่อไหร่ก็กดปุ่ม **Run workflow** ได้ทันที หรือสร้าง Tag เช่น `v1.0.0` เพื่อให้สร้างหน้า GitHub Release อัตโนมัติ)*
+2. แตก Artifact จะได้ 2 ไฟล์:
+   - `vehicle-access-log-win64-offline.zip`
+   - `deploy-offline.ps1`
+3. คัดลอกทั้ง 2 ไฟล์ไปวางไว้ในโฟลเดอร์บน VM เช่น `C:\Deploy\`
+4. เปิด **PowerShell (Run as Administrator)** บน VM แล้วรันคำสั่งเดียว:
+   ```powershell
+   powershell.exe -ExecutionPolicy Bypass -File "C:\Deploy\deploy-offline.ps1" -ZipPath "C:\Deploy\vehicle-access-log-win64-offline.zip"
+   ```
+   - **ติดตั้งครั้งแรก:** สคริปต์จะถามรหัสผ่าน PostgreSQL และชื่อบริษัท, สร้างฐานข้อมูล + สุ่มรหัสลับ `.env` อัตโนมัติ, อัปเดตตาราง DB แบบ Offline, สร้างบัญชีเริ่มต้น (`admin`/`admin1234`, `guard01`/`guard1234`), ลงทะเบียน Windows Service `VehicleAccessLog`, เปิด Firewall พอร์ต `3000` และตรวจ `/api/health` ให้อัตโนมัติ
+   - **อัปเดตเวอร์ชันครั้งถัดไป:** รันคำสั่งเดิมซ้ำได้เลย! สคริปต์จะหยุด Service, สำรองโฟลเดอร์เดิมไว้ใน `C:\VehicleAccessLog\backups\` (เผื่อ Rollback), แตกเวอร์ชันใหม่โดย **ไม่แตะ `.env` และโฟลเดอร์รูปภาพ PDPA (`data\uploads`)**, อัปเดต DB และสตาร์ต Service กลับมาให้อัตโนมัติ
 
 ---
 
