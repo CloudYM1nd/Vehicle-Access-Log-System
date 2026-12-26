@@ -27,10 +27,21 @@ export default function LoginPage() {
         return;
       }
 
-      if (data.user?.role === "ADMIN") {
+      const role = data.user?.role;
+      const nextParam =
+        typeof window !== "undefined"
+          ? new URLSearchParams(window.location.search).get("next")
+          : null;
+      if (nextParam && nextParam.startsWith("/") && !nextParam.startsWith("//")) {
+        router.push(nextParam);
+      } else if (role === "ADMIN") {
         router.push("/dashboard");
-      } else if (data.user?.role === "STAFF") {
-        router.push("/fleet/book");
+      } else if (role === "SECURITY_SUPERVISOR") {
+        router.push("/inside");
+      } else if (role === "RECEPTION") {
+        router.push("/reception");
+      } else if (role === "STAFF") {
+        router.push("/portal");
       } else {
         router.push("/check-in");
       }

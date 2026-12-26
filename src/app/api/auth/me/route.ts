@@ -14,6 +14,8 @@ export async function GET() {
       companyName: settings.companyName,
       overstayHours: settings.overstayHours,
       guardCanViewOwnIdPhoto: settings.guardCanViewOwnIdPhoto,
+      parkingEnabled: settings.parkingEnabled,
+      thermalSlipWidth: settings.thermalSlipWidth,
     },
   });
 }

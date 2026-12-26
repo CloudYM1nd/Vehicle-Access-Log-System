@@ -1,10 +1,17 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import { SESSION_COOKIE_NAME, verifySessionToken } from "./lib/session-token";
+import {
+  getDefaultHomeRoute,
+  SESSION_COOKIE_NAME,
+  verifySessionToken,
+} from "./lib/session-token";
 
 const PUBLIC_PATHS = [
   "/login",
+  "/invite",
+  "/pass",
   "/api/auth/login",
+  "/api/public",
   "/api/health",
   "/manifest.webmanifest",
   "/icon.svg",
@@ -90,6 +97,8 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(loginUrl);
   }
 
+  const homeUrl = getDefaultHomeRoute(session.role);
+
   // Admin-only routes
   const isAdminOnly =
     pathname.startsWith("/admin") ||
@@ -111,13 +120,16 @@ export async function middleware(request: NextRequest) {
         { status: 403 },
       );
     }
-    return NextResponse.redirect(
-      new URL(session.role === "STAFF" ? "/fleet/book" : "/check-in", request.url),
-    );
+    return NextResponse.redirect(new URL(homeUrl, request.url));
   }
 
-  // Guardhouse visitor-log & fleet gate routes (blocked for STAFF)
-  const isGuardOrAdminOnly =
+  // Gate / Guardhouse routes (ADMIN, SECURITY_SUPERVISOR, GUARD)
+  const isGateRole =
+    session.role === "ADMIN" ||
+    session.role === "SECURITY_SUPERVISOR" ||
+    session.role === "GUARD";
+
+  const isGateOnly =
     pathname.startsWith("/check-in") ||
     pathname.startsWith("/inside") ||
     pathname.startsWith("/history") ||
@@ -127,14 +139,25 @@ export async function middleware(request: NextRequest) {
     pathname.startsWith("/api/vehicles") ||
     pathname.startsWith("/api/files");
 
-  if (isGuardOrAdminOnly && session.role === "STAFF") {
+  if (isGateOnly && !isGateRole) {
     if (pathname.startsWith("/api/")) {
       return NextResponse.json(
-        { error: "เฉพาะเจ้าหน้าที่ รปภ. หรือผู้ดูแลระบบเท่านั้น" },
+        { error: "เฉพาะเจ้าหน้าที่ รปภ. หัวหน้า รปภ. หรือผู้ดูแลระบบเท่านั้น" },
         { status: 403 },
       );
     }
-    return NextResponse.redirect(new URL("/fleet/book", request.url));
+    return NextResponse.redirect(new URL(homeUrl, request.url));
+  }
+
+  // Reception desk routes (ADMIN, SECURITY_SUPERVISOR, RECEPTION, GUARD)
+  const isReceptionAllowed =
+    session.role === "ADMIN" ||
+    session.role === "SECURITY_SUPERVISOR" ||
+    session.role === "RECEPTION" ||
+    session.role === "GUARD";
+
+  if (pathname.startsWith("/reception") && !isReceptionAllowed) {
+    return NextResponse.redirect(new URL(homeUrl, request.url));
   }
 
   return NextResponse.next();

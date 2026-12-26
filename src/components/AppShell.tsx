@@ -22,13 +22,17 @@ import {
   DoorOpen,
   Lock,
   X,
+  QrCode,
+  BadgeCheck,
+  Building2,
 } from "lucide-react";
+import type { AppUserRole } from "@/lib/session-token";
 
 export interface ClientUser {
   userId: string;
   username: string;
   fullName: string;
-  role: "ADMIN" | "GUARD" | "STAFF";
+  role: AppUserRole;
   department?: string | null;
   zoneId?: string | null;
   zoneName?: string | null;
@@ -38,6 +42,8 @@ export interface ClientRuntimeSettings {
   companyName: string;
   overstayHours: number;
   guardCanViewOwnIdPhoto: boolean;
+  parkingEnabled?: boolean;
+  thermalSlipWidth?: "58mm" | "80mm";
 }
 
 interface AppShellProps {
@@ -59,9 +65,11 @@ export function AppShell({
   const router = useRouter();
   const [user, setUser] = useState<ClientUser | null>(null);
   const [settings, setSettings] = useState<ClientRuntimeSettings>({
-    companyName: "ระบบบันทึกรถเข้า-ออก",
+    companyName: "ระบบรักษาความปลอดภัยและผู้มาติดต่อ",
     overstayHours: 4,
     guardCanViewOwnIdPhoto: false,
+    parkingEnabled: true,
+    thermalSlipWidth: "80mm",
   });
   const [pwOpen, setPwOpen] = useState(false);
   const [currentPassword, setCurrentPassword] = useState("");
@@ -145,14 +153,20 @@ export function AppShell({
   }
 
   const isAdmin = user?.role === "ADMIN";
-  const isStaff = user?.role === "STAFF";
+  const isSupervisor = user?.role === "SECURITY_SUPERVISOR";
   const isGuard = user?.role === "GUARD";
+  const isReception = user?.role === "RECEPTION";
+  const isStaff = user?.role === "STAFF";
+
+  const canUseGate = isAdmin || isSupervisor || isGuard;
+  const canUseReception = isAdmin || isSupervisor || isReception || isGuard;
+  const canUsePortal = isAdmin || isSupervisor || isReception || isStaff;
 
   const guardhouseNav = [
-    { href: "/check-in", label: "บันทึกเข้า", shortLabel: "บันทึกเข้า", icon: LogIn },
+    { href: "/check-in", label: "บันทึกเข้า / สแกน QR", shortLabel: "ขาเข้า", icon: LogIn },
     {
       href: "/inside",
-      label: "รถอยู่ด้านใน",
+      label: "รถอยู่ด้านใน & ค่าจอด",
       shortLabel: "อยู่ด้านใน",
       icon: ParkingSquare,
     },
@@ -171,7 +185,25 @@ export function AppShell({
     { href: "/history", label: "ประวัติเข้า-ออก", shortLabel: "ประวัติ", icon: History },
   ];
 
-  const staffNav = [
+  const receptionNav = [
+    {
+      href: "/reception",
+      label: "จุดต้อนรับ / แลกบัตร (Access)",
+      shortLabel: "จุดต้อนรับ",
+      icon: Building2,
+    },
+  ];
+
+  const portalNav = [
+    {
+      href: "/portal",
+      label: "เชิญแขก QR & E-Stamp",
+      shortLabel: "เชิญ/ประทับ",
+      icon: QrCode,
+    },
+  ];
+
+  const staffFleetNav = [
     {
       href: "/fleet/book",
       label: "จองรถบริษัท / ปฏิทิน",
@@ -228,38 +260,44 @@ export function AppShell({
     },
     {
       href: "/admin/users",
-      label: "จัดการผู้ใช้งาน & โซน",
+      label: "จัดการผู้ใช้ (5 บทบาท & CSV)",
       shortLabel: "ผู้ใช้งาน",
       icon: Users,
     },
     {
       href: "/admin/settings",
-      label: "ตั้งค่า & PDPA",
+      label: "ตั้งค่า PDPA & ค่าจอดรถ",
       shortLabel: "ตั้งค่า",
       icon: Settings,
     },
   ];
 
   const mobileNav = isStaff
-    ? staffNav
-    : isGuard
-      ? [guardhouseNav[0], guardhouseNav[1], guardhouseNav[2], guardhouseNav[4]]
-      : [
-          adminSystemNav[0],
-          adminFleetNav[0],
-          adminFleetNav[1],
-          guardhouseNav[2],
-          guardhouseNav[1],
-        ];
+    ? [portalNav[0], staffFleetNav[0], staffFleetNav[1], staffFleetNav[2]]
+    : isReception
+      ? [receptionNav[0], portalNav[0]]
+      : isGuard || isSupervisor
+        ? [guardhouseNav[0], guardhouseNav[1], receptionNav[0], guardhouseNav[4]]
+        : [
+            adminSystemNav[0],
+            guardhouseNav[0],
+            guardhouseNav[1],
+            receptionNav[0],
+            portalNav[0],
+          ];
 
   const roleLabel =
     user?.role === "ADMIN"
       ? user.zoneName
         ? `Admin (${user.zoneName})`
         : "Super Admin (ทุกโซน)"
-      : user?.role === "STAFF"
-        ? "พนักงาน (Staff)"
-        : "เจ้าหน้าที่ รปภ.";
+      : user?.role === "SECURITY_SUPERVISOR"
+        ? "หัวหน้า รปภ. / ฝ่ายความปลอดภัย"
+        : user?.role === "RECEPTION"
+          ? "จุดต้อนรับ / ล็อบบี้"
+          : user?.role === "STAFF"
+            ? "พนักงาน / ผู้เช่าพื้นที่"
+            : "เจ้าหน้าที่ รปภ.";
 
   return (
     <div className="min-h-screen flex bg-[#f3f5f9]">
@@ -268,11 +306,11 @@ export function AppShell({
         <div className="px-5 py-5 border-b border-slate-800">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-sky-500/20 border border-sky-400/30 flex items-center justify-center shrink-0">
-              <CarFront className="w-6 h-6 text-sky-400" />
+              <BadgeCheck className="w-6 h-6 text-sky-400" />
             </div>
             <div className="min-w-0">
               <p className="font-bold text-sm leading-tight truncate">
-                Vehicle Access & Fleet
+                Smart Gate &amp; Visitor Suite
               </p>
               <p className="text-xs text-slate-400 truncate mt-0.5">
                 {settings.companyName}
@@ -281,14 +319,17 @@ export function AppShell({
           </div>
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
-          {isStaff && (
+        <nav
+          aria-label="เมนูหลัก"
+          className="flex-1 overflow-y-auto px-3 py-4 space-y-5"
+        >
+          {canUsePortal && (
             <div>
               <p className="px-3 mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                เบิกใช้รถบริษัท (Staff)
+                พอร์ทัลผู้ติดต่อ &amp; E-Stamp
               </p>
               <ul className="space-y-1">
-                {staffNav.map((item) => {
+                {portalNav.map((item) => {
                   const Icon = item.icon;
                   const active = pathname === item.href;
                   return (
@@ -311,13 +352,71 @@ export function AppShell({
             </div>
           )}
 
-          {!isStaff && (
+          {canUseReception && (
             <div>
               <p className="px-3 mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                หน้างานป้อม รปภ.
+                จุดต้อนรับล็อบบี้ (Access)
+              </p>
+              <ul className="space-y-1">
+                {receptionNav.map((item) => {
+                  const Icon = item.icon;
+                  const active = pathname === item.href;
+                  return (
+                    <li key={item.href}>
+                      <Link
+                        href={item.href}
+                        className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition ${
+                          active
+                            ? "bg-teal-600 text-white shadow-sm"
+                            : "text-slate-300 hover:bg-slate-800 hover:text-white"
+                        }`}
+                      >
+                        <Icon className="w-5 h-5 shrink-0" />
+                        <span>{item.label}</span>
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
+
+          {canUseGate && (
+            <div>
+              <p className="px-3 mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                หน้างานป้อม รปภ. (Base)
               </p>
               <ul className="space-y-1">
                 {guardhouseNav.map((item) => {
+                  const Icon = item.icon;
+                  const active = pathname === item.href;
+                  return (
+                    <li key={item.href}>
+                      <Link
+                        href={item.href}
+                        className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition ${
+                          active
+                            ? "bg-sky-600 text-white shadow-sm"
+                            : "text-slate-300 hover:bg-slate-800 hover:text-white"
+                        }`}
+                      >
+                        <Icon className="w-5 h-5 shrink-0" />
+                        <span>{item.label}</span>
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
+
+          {isStaff && (
+            <div>
+              <p className="px-3 mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                เบิกใช้รถบริษัท (Fleet)
+              </p>
+              <ul className="space-y-1">
+                {staffFleetNav.map((item) => {
                   const Icon = item.icon;
                   const active = pathname === item.href;
                   return (
@@ -492,7 +591,10 @@ export function AppShell({
       </div>
 
       {/* Mobile / Tablet Bottom Navigation Bar */}
-      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 shadow-[0_-2px_10px_rgba(15,23,42,0.06)] pb-safe">
+      <nav
+        aria-label="เมนูลัดด้านล่าง"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 shadow-[0_-2px_10px_rgba(15,23,42,0.06)] pb-safe"
+      >
         <div
           className="grid"
           style={{
@@ -551,12 +653,18 @@ export function AppShell({
 
             <form onSubmit={handleChangePassword} className="p-5 space-y-4">
               {pwError && (
-                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-sm">
+                <div
+                  role="alert"
+                  className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-sm"
+                >
                   {pwError}
                 </div>
               )}
               {pwSuccess && (
-                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-sm">
+                <div
+                  role="status"
+                  className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-sm"
+                >
                   {pwSuccess}
                 </div>
               )}
@@ -567,10 +675,11 @@ export function AppShell({
                 </label>
                 <input
                   type="password"
+                  autoComplete="current-password"
                   required
                   value={currentPassword}
                   onChange={(e) => setCurrentPassword(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-sky-500 focus:border-sky-500 outline-none"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-base focus:ring-2 focus:ring-sky-500 focus:border-sky-500 outline-none"
                 />
               </div>
 
@@ -580,12 +689,13 @@ export function AppShell({
                 </label>
                 <input
                   type="password"
+                  autoComplete="new-password"
                   required
                   minLength={8}
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
                   placeholder="อย่างน้อย 8 ตัวอักษร (ตัวอักษร + ตัวเลข)"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-sky-500 focus:border-sky-500 outline-none"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-base focus:ring-2 focus:ring-sky-500 focus:border-sky-500 outline-none"
                 />
               </div>
 
@@ -595,11 +705,12 @@ export function AppShell({
                 </label>
                 <input
                   type="password"
+                  autoComplete="new-password"
                   required
                   minLength={8}
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-sky-500 focus:border-sky-500 outline-none"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-base focus:ring-2 focus:ring-sky-500 focus:border-sky-500 outline-none"
                 />
               </div>
 

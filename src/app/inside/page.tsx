@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   Search,
@@ -13,8 +13,13 @@ import {
   Trash2,
   Camera,
   UserCheck,
+  Stamp,
+  Printer,
+  Banknote,
+  QrCode,
 } from "lucide-react";
 import { AppShell, type ClientUser } from "@/components/AppShell";
+import { QrScannerInput } from "@/components/QrScannerInput";
 import {
   VEHICLE_CATEGORY_OPTIONS,
   VEHICLE_TYPE_LABELS,
@@ -42,7 +47,39 @@ interface InsideLogItem {
     category: string;
     ownerName: string;
   } | null;
+  visitorPass?: {
+    id: string;
+    passCode: string;
+    publicToken: string;
+    status: string;
+    appliedStampPolicy?: {
+      id: string;
+      code: string;
+      label: string;
+    } | null;
+  } | null;
   attachments: Array<{ id: string; kind: string; canView: boolean }>;
+}
+
+interface ParkingPreviewData {
+  parkingEnabled: boolean;
+  promptPayName: string;
+  promptPayIdConfigured: boolean;
+  appliedStampPolicy?: { label: string } | null;
+  calculation: {
+    durationMinutes: number;
+    isOvernight: boolean;
+    graceMinutes: number;
+    freeMinutesApplied: number;
+    billableMinutes: number;
+    billableHours: number;
+    grossAmountThb: number;
+    discountThb: number;
+    netAmountThb: number;
+    waivedReason: string | null;
+    stampLabel: string | null;
+  };
+  promptPayQrDataUrl: string | null;
 }
 
 export default function InsidePage() {
@@ -53,15 +90,23 @@ export default function InsidePage() {
   const [overstayOnly, setOverstayOnly] = useState(false);
   const [loading, setLoading] = useState(true);
 
-  const [checkoutTarget, setCheckoutTarget] = useState<InsideLogItem | null>(
-    null,
-  );
+  const checkoutDialogRef = useRef<HTMLDialogElement | null>(null);
+  const [checkoutTarget, setCheckoutTarget] = useState<InsideLogItem | null>(null);
+  const [preview, setPreview] = useState<ParkingPreviewData | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [paymentMethod, setPaymentMethod] = useState<
+    "CASH" | "PROMPTPAY_QR" | "COMPANY_BILLING" | "FREE_WAIVED"
+  >("CASH");
+  const [promptPayRef, setPromptPayRef] = useState("");
   const [checkoutNotes, setCheckoutNotes] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   const [deleteTarget, setDeleteTarget] = useState<InsideLogItem | null>(null);
   const [deleteReason, setDeleteReason] = useState("");
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{
+    message: string;
+    receiptLogId?: string;
+  } | null>(null);
 
   const fetchInside = useCallback(async () => {
     setLoading(true);
@@ -82,10 +127,73 @@ export default function InsidePage() {
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      fetchInside();
+      void fetchInside();
     }, 150);
     return () => clearTimeout(timer);
   }, [fetchInside]);
+
+  async function openCheckoutModal(item: InsideLogItem) {
+    setCheckoutTarget(item);
+    setCheckoutNotes("");
+    setPromptPayRef("");
+    setPreview(null);
+    setPreviewLoading(true);
+    if (checkoutDialogRef.current && !checkoutDialogRef.current.open) {
+      checkoutDialogRef.current.showModal();
+    }
+    try {
+      const res = await fetch(`/api/logs/${item.id}/parking-preview`);
+      if (res.ok) {
+        const data: ParkingPreviewData = await res.json();
+        setPreview(data);
+        if (data.calculation.netAmountThb <= 0) {
+          setPaymentMethod("FREE_WAIVED");
+        } else {
+          setPaymentMethod(data.promptPayQrDataUrl ? "PROMPTPAY_QR" : "CASH");
+        }
+      }
+    } finally {
+      setPreviewLoading(false);
+    }
+  }
+
+  function closeCheckoutModal() {
+    checkoutDialogRef.current?.close();
+    setCheckoutTarget(null);
+    setPreview(null);
+  }
+
+  async function handleQrQuickCheckout(code: string) {
+    const res = await fetch("/api/visitors/scan", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setToast({ message: data.error || "ไม่พบรถที่ตรงกับ QR Code นี้" });
+      return;
+    }
+
+    const logId =
+      data.matchType === "VISITOR_PASS"
+        ? data.visitorPass?.vehicleLog?.id
+        : data.matchType === "VEHICLE_LOG"
+          ? data.vehicleLog?.id
+          : null;
+
+    if (!logId) {
+      setToast({ message: "QR นี้ไม่ได้เชื่อมกับรถที่จอดอยู่ด้านใน" });
+      return;
+    }
+
+    const matched = items.find((i) => i.id === logId);
+    if (matched) {
+      void openCheckoutModal(matched);
+    } else {
+      setToast({ message: "รถคันนี้บันทึกออกไปแล้ว หรือไม่พบในรายการปัจจุบัน" });
+    }
+  }
 
   async function confirmCheckout() {
     if (!checkoutTarget) return;
@@ -94,18 +202,23 @@ export default function InsidePage() {
       const res = await fetch(`/api/logs/${checkoutTarget.id}/checkout`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ notes: checkoutNotes.trim() || undefined }),
+        body: JSON.stringify({
+          notes: checkoutNotes.trim() || undefined,
+          paymentMethod,
+          promptPayRef: promptPayRef.trim() || undefined,
+        }),
       });
       const data = await res.json();
       if (res.ok) {
-        setToast(
-          `บันทึกขาออก ${checkoutTarget.licensePlate} เรียบร้อย (ระยะเวลาจอด ${formatDurationThai(data.item.durationMinutes)})`,
-        );
-        setCheckoutTarget(null);
-        setCheckoutNotes("");
-        fetchInside();
+        const paidThb = data.parkingPayment?.netAmountThb ?? 0;
+        setToast({
+          message: `บันทึกขาออก ${checkoutTarget.licensePlate} เรียบร้อย (${formatDurationThai(data.item.durationMinutes)} • ค่าจอด ${paidThb.toLocaleString()} บาท)`,
+          receiptLogId: checkoutTarget.id,
+        });
+        closeCheckoutModal();
+        void fetchInside();
       } else {
-        setToast(data.error || "บันทึกออกไม่สำเร็จ");
+        setToast({ message: data.error || "บันทึกออกไม่สำเร็จ" });
       }
     } finally {
       setSubmitting(false);
@@ -123,12 +236,12 @@ export default function InsidePage() {
       });
       const data = await res.json();
       if (res.ok) {
-        setToast(`ลบรายการ ${deleteTarget.logCode} เรียบร้อยแล้ว`);
+        setToast({ message: `ลบรายการ ${deleteTarget.logCode} เรียบร้อยแล้ว` });
         setDeleteTarget(null);
         setDeleteReason("");
-        fetchInside();
+        void fetchInside();
       } else {
-        setToast(data.error || "ลบรายการไม่สำเร็จ");
+        setToast({ message: data.error || "ลบรายการไม่สำเร็จ" });
       }
     } finally {
       setSubmitting(false);
@@ -140,7 +253,7 @@ export default function InsidePage() {
   return (
     <AppShell
       title={`รถอยู่ด้านในขณะนี้ (${items.length} คัน)`}
-      subtitle="ค้นหาเลขทะเบียน 4 ตัวท้าย แล้วกดบันทึกออกได้ใน 5–10 วินาที"
+      subtitle="ค้นหาเลขทะเบียน 4 ตัวท้าย หรือสแกน QR Pass • คำนวณค่าจอด Smart Parking + PromptPay QR อัตโนมัติ"
       onUserLoaded={(u) => setUser(u)}
       headerAction={
         <Link
@@ -154,17 +267,46 @@ export default function InsidePage() {
     >
       <div className="space-y-4">
         {toast && (
-          <div className="rounded-xl bg-slate-900 text-white px-4 py-3 text-sm font-medium flex items-center justify-between gap-2 shadow-sm">
-            <span>{toast}</span>
-            <button
-              type="button"
-              onClick={() => setToast(null)}
-              className="text-slate-400 hover:text-white cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
+          <div
+            role="status"
+            className="rounded-xl bg-slate-900 text-white px-4 py-3 text-sm font-medium flex flex-wrap items-center justify-between gap-2 shadow-sm"
+          >
+            <span>{toast.message}</span>
+            <div className="flex items-center gap-2">
+              {toast.receiptLogId && (
+                <Link
+                  href={`/print/receipt/${toast.receiptLogId}`}
+                  target="_blank"
+                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  พิมพ์ใบเสร็จความร้อน
+                </Link>
+              )}
+              <button
+                type="button"
+                onClick={() => setToast(null)}
+                aria-label="ปิดการแจ้งเตือน"
+                className="text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
           </div>
         )}
+
+        {/* Quick QR Scan for Exit */}
+        <section className="bg-white rounded-2xl border border-slate-200 p-3.5 shadow-xs space-y-2">
+          <p className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+            <QrCode className="w-4 h-4 text-sky-600" />
+            สแกน QR บัตรผู้มาติดต่อเพื่อคิดค่าจอดและบันทึกขาออกทันที
+          </p>
+          <QrScannerInput
+            onScan={handleQrQuickCheckout}
+            placeholder="สแกน QR Pass (VIS-...) เพื่อเปิดหน้าคิดค่าจอดรถ..."
+            buttonLabel="ค้นหารถจาก QR"
+          />
+        </section>
 
         {/* Overstay Alert Bar */}
         {overstayCount > 0 && (
@@ -193,21 +335,22 @@ export default function InsidePage() {
         )}
 
         {/* Quick 4-digit Plate Search Bar */}
-        <div className="bg-white rounded-2xl border border-slate-200 p-3 flex items-center gap-2 shadow-xs">
+        <search className="bg-white rounded-2xl border border-slate-200 p-3 flex items-center gap-2 shadow-xs">
           <div className="relative flex-1">
             <Search className="w-5 h-5 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input
               id="inside-search-input"
-              type="text"
+              type="search"
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              placeholder="พิมพ์เลขทะเบียน 4 ตัวท้าย, ชื่อผู้ติดต่อ หรือรหัส LOG..."
+              placeholder="พิมพ์เลขทะเบียน 4 ตัวท้าย, ชื่อผู้ติดต่อ, รหัส LOG หรือ VIS..."
               className="w-full h-12 pl-11 pr-10 rounded-xl bg-slate-50 border border-slate-200 focus:bg-white focus:border-sky-600 outline-none text-base font-medium"
             />
             {q && (
               <button
                 type="button"
                 onClick={() => setQ("")}
+                aria-label="ล้างช่องค้นหา"
                 className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -216,13 +359,13 @@ export default function InsidePage() {
           </div>
           <button
             type="button"
-            onClick={() => fetchInside()}
+            onClick={() => void fetchInside()}
             title="รีเฟรชรายการ"
             className="h-12 w-12 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 flex items-center justify-center text-slate-600 shrink-0 cursor-pointer"
           >
             <RefreshCw className={`w-5 h-5 ${loading ? "animate-spin" : ""}`} />
           </button>
-        </div>
+        </search>
 
         {/* Inside Vehicles List */}
         {loading && items.length === 0 ? (
@@ -273,6 +416,7 @@ export default function InsidePage() {
                         <div className="min-w-0">
                           <p className="text-xs font-mono text-slate-500">
                             {item.logCode}
+                            {item.visitorPass ? ` • ${item.visitorPass.passCode}` : ""}
                           </p>
                           <p className="text-xs font-semibold text-slate-700 mt-0.5">
                             {VEHICLE_TYPE_LABELS[item.vehicleType] ||
@@ -284,6 +428,12 @@ export default function InsidePage() {
                                 className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${cat.badgeClass}`}
                               >
                                 {cat.shortLabel}
+                              </span>
+                            )}
+                            {item.visitorPass?.appliedStampPolicy && (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                <Stamp className="w-3 h-3" />
+                                {item.visitorPass.appliedStampPolicy.code}
                               </span>
                             )}
                             {item.attachments.length > 0 && (
@@ -336,6 +486,11 @@ export default function InsidePage() {
                           {item.visitorName}
                         </p>
                       )}
+                      {item.visitorPass?.appliedStampPolicy && (
+                        <p className="text-emerald-700 font-semibold">
+                          ✓ ตราประทับ E-Stamp: {item.visitorPass.appliedStampPolicy.label}
+                        </p>
+                      )}
                       {item.notes && (
                         <p className="text-amber-800">
                           <span className="text-slate-500">หมายเหตุ:</span>{" "}
@@ -363,16 +518,23 @@ export default function InsidePage() {
                         <Trash2 className="w-4 h-4" />
                       </button>
                     )}
+                    {item.visitorPass && (
+                      <Link
+                        href={`/print/pass/${item.visitorPass.id}`}
+                        target="_blank"
+                        title="พิมพ์สลิปบัตรผู้มาติดต่อ"
+                        className="h-12 px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 flex items-center justify-center"
+                      >
+                        <Printer className="w-4 h-4" />
+                      </Link>
+                    )}
                     <button
                       type="button"
-                      onClick={() => {
-                        setCheckoutTarget(item);
-                        setCheckoutNotes("");
-                      }}
+                      onClick={() => void openCheckoutModal(item)}
                       className="flex-1 h-12 rounded-xl bg-slate-900 hover:bg-slate-800 active:scale-[0.99] text-white font-bold text-sm sm:text-base transition flex items-center justify-center gap-2 cursor-pointer"
                     >
                       <ExitIcon className="w-5 h-5 text-emerald-400" />
-                      บันทึกออก (Check-out)
+                      คิดค่าจอด &amp; บันทึกออก
                     </button>
                   </div>
                 </article>
@@ -382,21 +544,33 @@ export default function InsidePage() {
         )}
       </div>
 
-      {/* Confirm Check-out Modal */}
-      {checkoutTarget && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
+      {/* Native <dialog> Smart Parking Check-out Modal */}
+      <dialog
+        ref={checkoutDialogRef}
+        aria-labelledby="checkout-dialog-title"
+        onClose={() => {
+          setCheckoutTarget(null);
+          setPreview(null);
+        }}
+        className="w-full max-w-lg rounded-2xl p-0 border border-slate-200 shadow-2xl bg-white overflow-hidden"
+      >
+        {checkoutTarget && (
+          <div>
             <div className="px-5 py-4 bg-slate-900 text-white flex items-center justify-between">
-              <h2 className="font-bold text-base">ยืนยันบันทึกรถขาออก</h2>
+              <h1 id="checkout-dialog-title" className="font-bold text-base flex items-center gap-2">
+                <Banknote className="w-5 h-5 text-emerald-400" />
+                คิดค่าจอดรถ &amp; ยืนยันขาออก
+              </h1>
               <button
                 type="button"
-                onClick={() => setCheckoutTarget(null)}
+                onClick={closeCheckoutModal}
+                aria-label="ปิดหน้าต่างขาออก"
                 className="text-slate-300 hover:text-white cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="p-5 space-y-4">
+            <div className="p-5 space-y-4 overflow-y-auto max-h-[82dvh]">
               <div className="flex items-center gap-3">
                 <div className="thai-plate">
                   <span className="thai-plate-number">
@@ -413,11 +587,124 @@ export default function InsidePage() {
                   <p className="text-xs text-slate-600">
                     อยู่ด้านในแล้ว{" "}
                     <strong>
-                      {formatDurationThai(checkoutTarget.elapsedMinutes)}
+                      {formatDurationThai(
+                        preview?.calculation.durationMinutes ??
+                          checkoutTarget.elapsedMinutes,
+                      )}
                     </strong>
                   </p>
                 </div>
               </div>
+
+              {/* Smart Parking Breakdown */}
+              {previewLoading ? (
+                <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 text-center text-xs text-slate-500">
+                  กำลังคำนวณค่าจอดรถและตรวจสอบตราประทับ E-Stamp...
+                </div>
+              ) : preview ? (
+                <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-2 text-xs">
+                  <div className="flex justify-between">
+                    <span className="text-slate-600">สิทธิ์จอดฟรี (Grace / E-Stamp):</span>
+                    <strong className="text-slate-900">
+                      {preview.calculation.freeMinutesApplied} นาที
+                      {preview.calculation.stampLabel
+                        ? ` (${preview.calculation.stampLabel})`
+                        : ""}
+                    </strong>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-600">ค่าจอดก่อนส่วนลด:</span>
+                    <span>{preview.calculation.grossAmountThb.toLocaleString()} บาท</span>
+                  </div>
+                  {preview.calculation.discountThb > 0 && (
+                    <div className="flex justify-between text-emerald-700 font-semibold">
+                      <span>ส่วนลด E-Stamp:</span>
+                      <span>-{preview.calculation.discountThb.toLocaleString()} บาท</span>
+                    </div>
+                  )}
+                  <div className="flex justify-between items-center pt-2 border-t border-slate-200 text-base font-extrabold">
+                    <span className="text-slate-900">ยอดชำระสุทธิ:</span>
+                    <span
+                      className={
+                        preview.calculation.netAmountThb > 0
+                          ? "text-rose-700"
+                          : "text-emerald-700"
+                      }
+                    >
+                      {preview.calculation.netAmountThb.toLocaleString()} บาท
+                    </span>
+                  </div>
+                  {preview.calculation.waivedReason && (
+                    <p className="text-emerald-700 font-semibold">
+                      ✓ {preview.calculation.waivedReason}
+                    </p>
+                  )}
+                </div>
+              ) : null}
+
+              {/* Payment Method & PromptPay QR */}
+              {preview && preview.calculation.netAmountThb > 0 && (
+                <div className="space-y-3">
+                  <fieldset className="space-y-1.5">
+                    <legend className="text-xs font-bold text-slate-700">
+                      ช่องทางรับชำระค่าจอดรถ
+                    </legend>
+                    <div className="grid grid-cols-2 gap-2">
+                      {(
+                        [
+                          { id: "PROMPTPAY_QR", label: "PromptPay QR" },
+                          { id: "CASH", label: "เงินสด (Cash)" },
+                          { id: "COMPANY_BILLING", label: "วางบิลแผนก" },
+                          { id: "FREE_WAIVED", label: "อนุโลมยกเว้น" },
+                        ] as const
+                      ).map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => setPaymentMethod(m.id)}
+                          className={`min-h-[44px] px-3 rounded-xl border text-xs font-bold cursor-pointer ${
+                            paymentMethod === m.id
+                              ? "bg-slate-900 text-white border-slate-900"
+                              : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
+                          }`}
+                        >
+                          {m.label}
+                        </button>
+                      ))}
+                    </div>
+                  </fieldset>
+
+                  {paymentMethod === "PROMPTPAY_QR" && (
+                    <div className="rounded-xl border border-sky-200 bg-sky-50/60 p-4 text-center space-y-2">
+                      {preview.promptPayQrDataUrl ? (
+                        <>
+                          <p className="text-xs font-bold text-sky-900">
+                            สแกนจ่ายพร้อมเพย์ ({preview.promptPayName}) —{" "}
+                            {preview.calculation.netAmountThb.toLocaleString()} บาท
+                          </p>
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={preview.promptPayQrDataUrl}
+                            alt="PromptPay QR Code"
+                            className="w-44 h-44 mx-auto rounded-lg bg-white p-2 border border-sky-200"
+                          />
+                          <input
+                            type="text"
+                            value={promptPayRef}
+                            onChange={(e) => setPromptPayRef(e.target.value)}
+                            placeholder="เลขอ้างอิงสลิปโอน (ไม่บังคับ)"
+                            className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-xs outline-none"
+                          />
+                        </>
+                      ) : (
+                        <p className="text-xs text-amber-800">
+                          ยังไม่ได้ตั้งค่าเลข PromptPay ในหน้าตั้งค่า Admin — สามารถรับชำระเป็นเงินสดหรือตั้งค่าเพิ่มได้
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div>
                 <label
@@ -432,14 +719,14 @@ export default function InsidePage() {
                   value={checkoutNotes}
                   onChange={(e) => setCheckoutNotes(e.target.value)}
                   placeholder="เช่น คืนบัตรผู้มาติดต่อเรียบร้อย"
-                  className="w-full h-11 px-3.5 rounded-xl border border-slate-300 focus:border-sky-600 outline-none text-sm"
+                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 focus:border-sky-600 outline-none text-sm"
                 />
               </div>
 
               <div className="flex items-center gap-2.5">
                 <button
                   type="button"
-                  onClick={() => setCheckoutTarget(null)}
+                  onClick={closeCheckoutModal}
                   className="h-12 px-4 rounded-xl border border-slate-300 bg-white text-slate-700 font-semibold text-sm cursor-pointer"
                 >
                   ยกเลิก
@@ -448,16 +735,22 @@ export default function InsidePage() {
                   id="confirm-checkout-btn"
                   type="button"
                   disabled={submitting}
-                  onClick={confirmCheckout}
+                  onClick={() => void confirmCheckout()}
                   className="flex-1 h-12 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-bold text-sm cursor-pointer"
                 >
-                  {submitting ? "กำลังบันทึกออก..." : "ยืนยันบันทึกขาออก"}
+                  {submitting
+                    ? "กำลังบันทึกออก..."
+                    : preview &&
+                        preview.calculation.netAmountThb > 0 &&
+                        paymentMethod !== "FREE_WAIVED"
+                      ? `รับชำระ ${preview.calculation.netAmountThb.toLocaleString()} บาท & บันทึกออก`
+                      : "ยืนยันบันทึกขาออก"}
                 </button>
               </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </dialog>
 
       {/* Admin Delete Erroneous Log Modal */}
       {deleteTarget && (
@@ -507,7 +800,7 @@ export default function InsidePage() {
                 <button
                   type="button"
                   disabled={submitting || deleteReason.trim().length < 2}
-                  onClick={confirmDeleteLog}
+                  onClick={() => void confirmDeleteLog()}
                   className="flex-1 h-11 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white font-bold text-sm cursor-pointer"
                 >
                   {submitting ? "กำลังลบ..." : "ยืนยันลบรายการ"}

@@ -7,6 +7,10 @@ export interface AppSettings {
   idPhotoRetentionDays: number;
   vehiclePhotoRetentionDays: number;
   guardCanViewOwnIdPhoto: boolean;
+  parkingEnabled: boolean;
+  parkingPromptPayId: string;
+  parkingPromptPayName: string;
+  thermalSlipWidth: "58mm" | "80mm";
 }
 
 const DEFAULT_SETTINGS: AppSettings = {
@@ -18,6 +22,10 @@ const DEFAULT_SETTINGS: AppSettings = {
     process.env.VEHICLE_PHOTO_RETENTION_DAYS || 90,
   ),
   guardCanViewOwnIdPhoto: false,
+  parkingEnabled: true,
+  parkingPromptPayId: process.env.PARKING_PROMPTPAY_ID || "",
+  parkingPromptPayName: process.env.PARKING_PROMPTPAY_NAME || "",
+  thermalSlipWidth: "80mm",
 };
 
 export async function getAppSettings(): Promise<AppSettings> {
@@ -29,6 +37,10 @@ export async function getAppSettings(): Promise<AppSettings> {
     const n = Number.parseInt(val, 10);
     return Number.isFinite(n) && n > 0 ? n : fallback;
   };
+
+  const rawWidth = map.get(SETTING_KEYS.THERMAL_SLIP_WIDTH);
+  const thermalSlipWidth: "58mm" | "80mm" = rawWidth === "58mm" ? "58mm" : "80mm";
+  const rawParkingEnabled = map.get(SETTING_KEYS.PARKING_ENABLED);
 
   return {
     companyName:
@@ -47,6 +59,17 @@ export async function getAppSettings(): Promise<AppSettings> {
     ),
     guardCanViewOwnIdPhoto:
       map.get(SETTING_KEYS.GUARD_CAN_VIEW_OWN_ID_PHOTO) === "true",
+    parkingEnabled:
+      rawParkingEnabled === undefined
+        ? DEFAULT_SETTINGS.parkingEnabled
+        : rawParkingEnabled === "true",
+    parkingPromptPayId:
+      map.get(SETTING_KEYS.PARKING_PROMPTPAY_ID) ??
+      DEFAULT_SETTINGS.parkingPromptPayId,
+    parkingPromptPayName:
+      map.get(SETTING_KEYS.PARKING_PROMPTPAY_NAME) ??
+      DEFAULT_SETTINGS.parkingPromptPayName,
+    thermalSlipWidth,
   };
 }
 
@@ -78,6 +101,27 @@ export async function updateAppSettings(
       SETTING_KEYS.GUARD_CAN_VIEW_OWN_ID_PHOTO,
       updates.guardCanViewOwnIdPhoto ? "true" : "false",
     ]);
+  }
+  if (updates.parkingEnabled !== undefined) {
+    pairs.push([
+      SETTING_KEYS.PARKING_ENABLED,
+      updates.parkingEnabled ? "true" : "false",
+    ]);
+  }
+  if (updates.parkingPromptPayId !== undefined) {
+    pairs.push([
+      SETTING_KEYS.PARKING_PROMPTPAY_ID,
+      updates.parkingPromptPayId.trim(),
+    ]);
+  }
+  if (updates.parkingPromptPayName !== undefined) {
+    pairs.push([
+      SETTING_KEYS.PARKING_PROMPTPAY_NAME,
+      updates.parkingPromptPayName.trim(),
+    ]);
+  }
+  if (updates.thermalSlipWidth !== undefined) {
+    pairs.push([SETTING_KEYS.THERMAL_SLIP_WIDTH, updates.thermalSlipWidth]);
   }
 
   await prisma.$transaction(

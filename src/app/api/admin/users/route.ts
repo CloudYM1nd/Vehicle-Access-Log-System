@@ -17,6 +17,11 @@ export async function GET() {
       fullName: true,
       role: true,
       department: true,
+      email: true,
+      phone: true,
+      employeeCode: true,
+      buildingFloor: true,
+      authProvider: true,
       zoneId: true,
       zone: { select: { id: true, code: true, name: true } },
       isActive: true,
@@ -26,6 +31,7 @@ export async function GET() {
           logsCheckedIn: true,
           logsCheckedOut: true,
           fleetTripsDriven: true,
+          preRegistrationsHosted: true,
         },
       },
     },
@@ -58,6 +64,32 @@ export async function POST(request: Request) {
       );
     }
 
+    const cleanEmail = parsed.data.email?.trim() || null;
+    if (cleanEmail) {
+      const emailExists = await prisma.user.findUnique({
+        where: { email: cleanEmail },
+      });
+      if (emailExists) {
+        return NextResponse.json(
+          { error: `อีเมล "${cleanEmail}" ถูกใช้งานแล้ว` },
+          { status: 409 },
+        );
+      }
+    }
+
+    const cleanEmpCode = parsed.data.employeeCode?.trim() || null;
+    if (cleanEmpCode) {
+      const empExists = await prisma.user.findUnique({
+        where: { employeeCode: cleanEmpCode },
+      });
+      if (empExists) {
+        return NextResponse.json(
+          { error: `รหัสพนักงาน "${cleanEmpCode}" ถูกใช้งานแล้ว` },
+          { status: 409 },
+        );
+      }
+    }
+
     // Zone Admins can only assign users to their own zone (cannot create Super Admins)
     const assignedZoneId = session.zoneId
       ? session.zoneId
@@ -71,6 +103,10 @@ export async function POST(request: Request) {
         passwordHash,
         role: parsed.data.role,
         department: parsed.data.department || null,
+        email: cleanEmail,
+        phone: parsed.data.phone?.trim() || null,
+        employeeCode: cleanEmpCode,
+        buildingFloor: parsed.data.buildingFloor?.trim() || null,
         zoneId: assignedZoneId,
         isActive: parsed.data.isActive ?? true,
       },
@@ -80,6 +116,10 @@ export async function POST(request: Request) {
         fullName: true,
         role: true,
         department: true,
+        email: true,
+        phone: true,
+        employeeCode: true,
+        buildingFloor: true,
         zoneId: true,
         zone: { select: { id: true, name: true } },
         isActive: true,

@@ -16,9 +16,13 @@ import {
   Trash2,
   ArrowRight,
   AlertTriangle,
+  QrCode,
+  Printer,
+  Copy,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { ProvinceSelect } from "@/components/ProvinceSelect";
+import { QrScannerInput } from "@/components/QrScannerInput";
 import {
   PhotoCaptureModal,
   type CapturedPhotoResult,
@@ -44,6 +48,12 @@ interface MatchedVehicle {
   notes?: string | null;
 }
 
+interface HostOption {
+  id: string;
+  fullName: string;
+  department?: string | null;
+}
+
 const VEHICLE_ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
   CAR: Car,
   MOTORCYCLE: Bike,
@@ -63,9 +73,19 @@ function CheckInFormContent() {
   const [destination, setDestination] = useState("");
   const [contactPerson, setContactPerson] = useState("");
   const [visitorName, setVisitorName] = useState("");
+  const [visitorCompany, setVisitorCompany] = useState("");
+  const [visitorPhone, setVisitorPhone] = useState("");
   const [notes, setNotes] = useState("");
   const [registeredVehicleId, setRegisteredVehicleId] = useState<string | null>(null);
   const [selectedMatch, setSelectedMatch] = useState<MatchedVehicle | null>(null);
+
+  // Phase 1 VMS: Pre-Register QR & Host Link
+  const [hosts, setHosts] = useState<HostOption[]>([]);
+  const [hostUserId, setHostUserId] = useState("");
+  const [preRegistrationId, setPreRegistrationId] = useState<string | null>(null);
+  const [preRegInfo, setPreRegInfo] = useState<string | null>(null);
+  const [requireHostApproval, setRequireHostApproval] = useState(false);
+  const [scanLoading, setScanLoading] = useState(false);
 
   const [suggestions, setSuggestions] = useState<MatchedVehicle[]>([]);
   const [vehiclePhoto, setVehiclePhoto] = useState<CapturedPhotoResult | null>(null);
@@ -80,7 +100,17 @@ function CheckInFormContent() {
     logCode: string;
     licensePlate: string;
     province: string;
+    visitorPassId?: string | null;
+    passCode?: string | null;
+    passPath?: string | null;
   } | null>(null);
+
+  useEffect(() => {
+    fetch("/api/users/hosts")
+      .then((r) => (r.ok ? r.json() : { items: [] }))
+      .then((d) => setHosts(d.items || []))
+      .catch(() => {});
+  }, []);
 
   // Prefill when launched via "บันทึกเข้าด่วน" from /vehicles
   useEffect(() => {
@@ -130,6 +160,52 @@ function CheckInFormContent() {
     setSuggestions([]);
   }
 
+  async function handleQrScan(code: string) {
+    setError(null);
+    setScanLoading(true);
+    try {
+      const res = await fetch("/api/visitors/scan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || "ไม่พบข้อมูลสำหรับ QR Code นี้");
+        return;
+      }
+
+      if (data.matchType === "PRE_REG") {
+        if (!data.eligible) {
+          setError(`ไม่สามารถใช้ QR นี้ได้: ${data.ineligibleReason}`);
+          return;
+        }
+        const pre = data.preRegistration;
+        setPreRegistrationId(pre.id);
+        setPreRegInfo(
+          `เชื่อมต่อ Pre-Register ${pre.preRegCode} (${pre.visitorName || ""})${pre.defaultStampPolicy ? ` • สิทธิ์: ${pre.defaultStampPolicy.label}` : ""}`,
+        );
+        if (pre.expectedPlate) setLicensePlate(pre.expectedPlate);
+        if (pre.expectedProvince) setProvince(pre.expectedProvince);
+        if (pre.expectedVehicleType) setVehicleType(pre.expectedVehicleType);
+        if (pre.purpose) setPurpose(pre.purpose);
+        if (pre.destination || pre.hostUser?.department) {
+          setDestination(pre.destination || pre.hostUser?.department || "");
+        }
+        if (pre.hostUserId) setHostUserId(pre.hostUserId);
+        if (pre.hostUser?.fullName) setContactPerson(pre.hostUser.fullName);
+        if (pre.visitorName) setVisitorName(pre.visitorName);
+        if (pre.visitorCompany) setVisitorCompany(pre.visitorCompany);
+        if (pre.visitorPhone) setVisitorPhone(pre.visitorPhone);
+        setRequireHostApproval(Boolean(pre.requirePreApproval));
+      } else {
+        setError("QR นี้ไม่ใช่รหัสลงทะเบียนล่วงหน้า (Pre-Register) — หากต้องการเช็กเอาต์ กรุณาใช้หน้ารถอยู่ด้านใน");
+      }
+    } finally {
+      setScanLoading(false);
+    }
+  }
+
   function resetForm() {
     setLicensePlate("");
     setProvince("กรุงเทพมหานคร");
@@ -138,9 +214,15 @@ function CheckInFormContent() {
     setDestination("");
     setContactPerson("");
     setVisitorName("");
+    setVisitorCompany("");
+    setVisitorPhone("");
     setNotes("");
     setRegisteredVehicleId(null);
     setSelectedMatch(null);
+    setHostUserId("");
+    setPreRegistrationId(null);
+    setPreRegInfo(null);
+    setRequireHostApproval(false);
     setVehiclePhoto(null);
     setIdCardPhoto(null);
     setSuggestions([]);
@@ -163,8 +245,13 @@ function CheckInFormContent() {
           destination,
           contactPerson,
           visitorName,
+          visitorCompany,
+          visitorPhone,
           notes,
           registeredVehicleId,
+          preRegistrationId,
+          hostUserId: hostUserId || null,
+          requireHostApproval,
           vehiclePhoto,
           idCardPhoto,
         }),
@@ -179,6 +266,9 @@ function CheckInFormContent() {
         logCode: data.item.logCode,
         licensePlate: data.item.licensePlate,
         province: data.item.province,
+        visitorPassId: data.item.visitorPass?.id ?? null,
+        passCode: data.item.visitorPass?.passCode ?? null,
+        passPath: data.passPath ?? null,
       });
       resetForm();
     } catch {
@@ -195,8 +285,8 @@ function CheckInFormContent() {
 
   return (
     <AppShell
-      title="บันทึกรถขาเข้า (Check-in)"
-      subtitle="กรอกไว 15–30 วินาที • ดึงข้อมูลรถประจำอัตโนมัติ • รองรับถ่ายภาพ PDPA"
+      title="บันทึกรถขาเข้า & สแกน QR (Gate Check-in)"
+      subtitle="สแกน Pre-Register QR • ดึงข้อมูลรถประจำอัตโนมัติ • ออก Digital Pass & สลิปความร้อน • ถ่ายภาพ PDPA"
       headerAction={
         <Link
           href="/inside"
@@ -212,13 +302,14 @@ function CheckInFormContent() {
         {lastCreated && (
           <div
             role="status"
-            className="rounded-2xl bg-emerald-50 border border-emerald-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            className="rounded-2xl bg-emerald-50 border border-emerald-200 p-4 space-y-3"
           >
             <div className="flex items-start gap-3">
               <CheckCircle2 className="w-6 h-6 text-emerald-600 shrink-0 mt-0.5" />
-              <div>
+              <div className="flex-1 min-w-0">
                 <p className="font-bold text-emerald-900 text-sm sm:text-base">
                   บันทึกรถขาเข้าสำเร็จ — รหัส {lastCreated.logCode}
+                  {lastCreated.passCode ? ` (${lastCreated.passCode})` : ""}
                 </p>
                 <p className="text-xs sm:text-sm text-emerald-700 mt-0.5">
                   ทะเบียน <strong>{lastCreated.licensePlate}</strong> (
@@ -227,12 +318,37 @@ function CheckInFormContent() {
                 </p>
               </div>
             </div>
-            <Link
-              href="/inside"
-              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 shrink-0"
-            >
-              ดูรายการรถอยู่ด้านใน
-            </Link>
+            <div className="flex flex-wrap items-center gap-2">
+              {lastCreated.visitorPassId && (
+                <Link
+                  href={`/print/pass/${lastCreated.visitorPassId}`}
+                  target="_blank"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800"
+                >
+                  <Printer className="w-4 h-4" />
+                  พิมพ์สลิปบัตรผู้มาติดต่อ (QR)
+                </Link>
+              )}
+              {lastCreated.passPath && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const url = `${window.location.origin}${lastCreated.passPath}`;
+                    void navigator.clipboard.writeText(url);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-emerald-300 bg-white text-emerald-900 text-xs font-bold cursor-pointer"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  คัดลอกลิงก์ Digital Pass
+                </button>
+              )}
+              <Link
+                href="/inside"
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700"
+              >
+                ดูรายการรถอยู่ด้านใน
+              </Link>
+            </div>
           </div>
         )}
 
@@ -255,6 +371,39 @@ function CheckInFormContent() {
             </div>
           </div>
         )}
+
+        {/* Pre-Register QR Scanner Card */}
+        <section className="bg-white rounded-2xl border border-sky-200 shadow-xs p-4 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <QrCode className="w-4 h-4 text-sky-600" />
+              สแกน QR ลงทะเบียนล่วงหน้า (Pre-Register) เพื่อกรอกอัตโนมัติ
+            </h2>
+            {preRegistrationId && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPreRegistrationId(null);
+                  setPreRegInfo(null);
+                }}
+                className="text-xs text-rose-600 font-semibold hover:underline cursor-pointer"
+              >
+                ยกเลิกเชื่อม QR
+              </button>
+            )}
+          </div>
+          <QrScannerInput
+            onScan={handleQrScan}
+            loading={scanLoading}
+            placeholder="สแกน QR ของแขก (USB / กล้อง) หรือพิมพ์รหัส PRE-..."
+            buttonLabel="ดึงข้อมูล QR"
+          />
+          {preRegInfo && (
+            <div className="rounded-xl bg-sky-50 border border-sky-200 px-3.5 py-2 text-xs font-semibold text-sky-900">
+              ✓ {preRegInfo}
+            </div>
+          )}
+        </section>
 
         <form onSubmit={handleSubmit} className="space-y-4">
           {error && (
@@ -404,10 +553,10 @@ function CheckInFormContent() {
             </div>
           </section>
 
-          {/* Section 2: Purpose & Contact */}
+          {/* Section 2: Purpose, Host (for E-Stamp) & Contact */}
           <section className="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 sm:p-5 space-y-4">
             <h2 className="text-sm font-bold text-slate-900">
-              2. วัตถุประสงค์และจุดหมายปลายทาง
+              2. วัตถุประสงค์ ผู้รับติดต่อ (E-Stamp) และข้อมูลแขก
             </h2>
 
             <div>
@@ -440,11 +589,42 @@ function CheckInFormContent() {
                 value={purpose}
                 onChange={(e) => setPurpose(e.target.value)}
                 placeholder="หรือพิมพ์วัตถุประสงค์เพิ่มเติม..."
-                className="mt-2.5 w-full h-11 px-3.5 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:border-sky-600 outline-none text-sm"
+                className="mt-2.5 w-full min-h-[48px] px-3.5 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:border-sky-600 outline-none text-base"
               />
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label
+                  htmlFor="checkin-host-select"
+                  className="block text-xs font-semibold text-slate-600 mb-1"
+                >
+                  เลือกพนักงานผู้รับติดต่อ (เชื่อมหน้า E-Stamp)
+                </label>
+                <select
+                  id="checkin-host-select"
+                  value={hostUserId}
+                  onChange={(e) => {
+                    const id = e.target.value;
+                    setHostUserId(id);
+                    const found = hosts.find((h) => h.id === id);
+                    if (found) {
+                      setContactPerson(found.fullName);
+                      if (found.department) setDestination(found.department);
+                    }
+                  }}
+                  className="w-full min-h-[48px] px-3 rounded-xl border border-slate-300 bg-white text-sm outline-none"
+                >
+                  <option value="">-- ไม่ระบุ / พิมพ์ชื่อเองด้านข้าง --</option>
+                  {hosts.map((h) => (
+                    <option key={h.id} value={h.id}>
+                      {h.fullName}
+                      {h.department ? ` (${h.department})` : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
               <div>
                 <label
                   htmlFor="checkin-destination"
@@ -459,7 +639,7 @@ function CheckInFormContent() {
                   value={destination}
                   onChange={(e) => setDestination(e.target.value)}
                   placeholder="เช่น ฝ่ายบุคคล (HR) หรือ ชั้น 3"
-                  className="w-full h-11 px-3.5 rounded-xl border border-slate-300 focus:border-sky-600 outline-none text-sm"
+                  className="w-full min-h-[48px] px-3.5 rounded-xl border border-slate-300 focus:border-sky-600 outline-none text-base"
                 />
                 <datalist id="office-departments-list">
                   {COMMON_OFFICE_DEPARTMENTS.map((d) => (
@@ -473,7 +653,7 @@ function CheckInFormContent() {
                   htmlFor="checkin-contact"
                   className="block text-xs font-semibold text-slate-600 mb-1"
                 >
-                  ผู้ติดต่อ (พนักงานที่ไปพบ)
+                  ชื่อผู้ติดต่อ (พนักงานที่ไปพบ)
                 </label>
                 <input
                   id="checkin-contact"
@@ -481,7 +661,7 @@ function CheckInFormContent() {
                   value={contactPerson}
                   onChange={(e) => setContactPerson(e.target.value)}
                   placeholder="ชื่อพนักงานหรือแผนกที่ติดต่อ"
-                  className="w-full h-11 px-3.5 rounded-xl border border-slate-300 focus:border-sky-600 outline-none text-sm"
+                  className="w-full min-h-[48px] px-3.5 rounded-xl border border-slate-300 focus:border-sky-600 outline-none text-base"
                 />
               </div>
 
@@ -497,8 +677,8 @@ function CheckInFormContent() {
                   type="text"
                   value={visitorName}
                   onChange={(e) => setVisitorName(e.target.value)}
-                  placeholder="ไม่บังคับ (กรอกเพื่อค้นหาย้อนหลังง่าย)"
-                  className="w-full h-11 px-3.5 rounded-xl border border-slate-300 focus:border-sky-600 outline-none text-sm"
+                  placeholder="ชื่อผู้ขับขี่หรือผู้มาติดต่อ"
+                  className="w-full min-h-[48px] px-3.5 rounded-xl border border-slate-300 focus:border-sky-600 outline-none text-base"
                 />
               </div>
 
@@ -515,8 +695,20 @@ function CheckInFormContent() {
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
                   placeholder="เช่น แลกบัตร #08, ขนของหนัก"
-                  className="w-full h-11 px-3.5 rounded-xl border border-slate-300 focus:border-sky-600 outline-none text-sm"
+                  className="w-full min-h-[48px] px-3.5 rounded-xl border border-slate-300 focus:border-sky-600 outline-none text-base"
                 />
+              </div>
+
+              <div className="flex items-end">
+                <label className="w-full min-h-[48px] px-3.5 rounded-xl border border-slate-200 bg-slate-50 flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={requireHostApproval}
+                    onChange={(e) => setRequireHostApproval(e.target.checked)}
+                    className="w-4 h-4 accent-sky-600"
+                  />
+                  <span>รอพนักงานกดอนุมัติ (Pre-entry E-Stamp)</span>
+                </label>
               </div>
             </div>
           </section>
@@ -661,7 +853,13 @@ function CheckInFormContent() {
 
 export default function CheckInPage() {
   return (
-    <Suspense fallback={<div className="p-8 text-center text-slate-500">กำลังโหลดหน้าบันทึกขาเข้า...</div>}>
+    <Suspense
+      fallback={
+        <div className="p-8 text-center text-slate-500">
+          กำลังโหลดหน้าบันทึกขาเข้า...
+        </div>
+      }
+    >
       <CheckInFormContent />
     </Suspense>
   );

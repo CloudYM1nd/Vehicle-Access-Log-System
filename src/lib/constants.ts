@@ -157,4 +157,104 @@ export const SETTING_KEYS = {
   ID_PHOTO_RETENTION_DAYS: "id_photo_retention_days",
   VEHICLE_PHOTO_RETENTION_DAYS: "vehicle_photo_retention_days",
   GUARD_CAN_VIEW_OWN_ID_PHOTO: "guard_can_view_own_id_photo",
+  PARKING_ENABLED: "parking_enabled",
+  PARKING_PROMPTPAY_ID: "parking_promptpay_id",
+  PARKING_PROMPTPAY_NAME: "parking_promptpay_name",
+  THERMAL_SLIP_WIDTH: "thermal_slip_width",
 } as const;
+
+export const USER_ROLE_OPTIONS = [
+  {
+    value: "ADMIN",
+    label: "ผู้ดูแลระบบ (Admin)",
+    shortLabel: "Admin",
+    badgeClass: "bg-indigo-100 text-indigo-800 border-indigo-200",
+  },
+  {
+    value: "SECURITY_SUPERVISOR",
+    label: "หัวหน้า รปภ. / ฝ่ายความปลอดภัย",
+    shortLabel: "หัวหน้า รปภ.",
+    badgeClass: "bg-purple-100 text-purple-800 border-purple-200",
+  },
+  {
+    value: "GUARD",
+    label: "เจ้าหน้าที่ รปภ. (ป้อม / เดินตรวจ)",
+    shortLabel: "รปภ.",
+    badgeClass: "bg-sky-100 text-sky-800 border-sky-200",
+  },
+  {
+    value: "RECEPTION",
+    label: "เจ้าหน้าที่จุดต้อนรับ / ล็อบบี้",
+    shortLabel: "จุดต้อนรับ",
+    badgeClass: "bg-teal-100 text-teal-800 border-teal-200",
+  },
+  {
+    value: "STAFF",
+    label: "พนักงาน / ผู้เช่าพื้นที่",
+    shortLabel: "พนักงาน",
+    badgeClass: "bg-emerald-100 text-emerald-800 border-emerald-200",
+  },
+] as const;
+
+export const USER_ROLE_LABELS: Record<string, string> = Object.fromEntries(
+  USER_ROLE_OPTIONS.map((r) => [r.value, r.label]),
+);
+
+export const VISITOR_PASS_STATUS_META: Record<
+  string,
+  { label: string; badgeClass: string }
+> = {
+  PENDING_HOST_APPROVAL: {
+    label: "รอพนักงานอนุมัติเข้าพื้นที่",
+    badgeClass: "bg-amber-100 text-amber-900 border-amber-300",
+  },
+  APPROVED: {
+    label: "อนุมัติแล้ว (พร้อมเข้าพื้นที่)",
+    badgeClass: "bg-sky-100 text-sky-800 border-sky-200",
+  },
+  REJECTED: {
+    label: "ไม่อนุมัติให้เข้าพื้นที่",
+    badgeClass: "bg-rose-100 text-rose-800 border-rose-300",
+  },
+  CHECKED_IN: {
+    label: "อยู่ภายในพื้นที่",
+    badgeClass: "bg-emerald-100 text-emerald-800 border-emerald-200",
+  },
+  CHECKED_OUT: {
+    label: "ออกจากพื้นที่แล้ว",
+    badgeClass: "bg-slate-100 text-slate-700 border-slate-200",
+  },
+};
+
+export const PRE_REG_STATUS_META: Record<
+  string,
+  { label: string; badgeClass: string }
+> = {
+  DRAFT_INVITE: {
+    label: "รอผู้มาติดต่อกรอกข้อมูล",
+    badgeClass: "bg-amber-100 text-amber-900 border-amber-200",
+  },
+  ACTIVE: {
+    label: "พร้อมใช้งาน (มี QR Pass)",
+    badgeClass: "bg-emerald-100 text-emerald-800 border-emerald-200",
+  },
+  USED: {
+    label: "ใช้งานครบแล้ว",
+    badgeClass: "bg-slate-100 text-slate-700 border-slate-200",
+  },
+  EXPIRED: {
+    label: "หมดอายุ",
+    badgeClass: "bg-rose-100 text-rose-700 border-rose-200",
+  },
+  CANCELLED: {
+    label: "ยกเลิกแล้ว",
+    badgeClass: "bg-slate-200 text-slate-600 border-slate-300",
+  },
+};
+
+export const PAYMENT_METHOD_LABELS: Record<string, string> = {
+  FREE_WAIVED: "ยกเว้นค่าจอด / ฟรีตามสิทธิ์",
+  CASH: "เงินสด (Cash)",
+  PROMPTPAY_QR: "โอนผ่าน PromptPay QR",
+  COMPANY_BILLING: "วางบิลบริษัท / แผนก",
+};

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import type { Prisma } from "@prisma/client";
+import QRCode from "qrcode";
 import { prisma } from "@/lib/prisma";
 import { requireApiAuth } from "@/lib/auth";
 import { checkInSchema } from "@/lib/validators";
@@ -16,9 +17,20 @@ import {
   parseImageDataUrl,
   saveUploadedImage,
 } from "@/lib/storage";
+import {
+  buildPassQrValue,
+  evaluatePreRegEligibility,
+  generateNextVmsCode,
+  generateOpaqueToken,
+} from "@/lib/vms";
 
 export async function GET(request: Request) {
-  const { session, errorResponse } = await requireApiAuth(["ADMIN", "GUARD"]);
+  const { session, errorResponse } = await requireApiAuth([
+    "ADMIN",
+    "SECURITY_SUPERVISOR",
+    "GUARD",
+    "RECEPTION",
+  ]);
   if (errorResponse || !session) return errorResponse;
 
   try {
@@ -29,7 +41,10 @@ export async function GET(request: Request) {
     const dateFrom = searchParams.get("dateFrom");
     const dateTo = searchParams.get("dateTo");
     const overstayOnly = searchParams.get("overstayOnly") === "true";
-    const page = Math.max(1, Number.parseInt(searchParams.get("page") || "1", 10) || 1);
+    const page = Math.max(
+      1,
+      Number.parseInt(searchParams.get("page") || "1", 10) || 1,
+    );
     const pageSize = Math.min(
       100,
       Math.max(1, Number.parseInt(searchParams.get("pageSize") || "30", 10) || 30),
@@ -72,6 +87,11 @@ export async function GET(request: Request) {
         { contactPerson: { contains: q, mode: "insensitive" } },
         { destination: { contains: q, mode: "insensitive" } },
         { purpose: { contains: q, mode: "insensitive" } },
+        {
+          visitorPass: {
+            passCode: { contains: q, mode: "insensitive" },
+          },
+        },
       ];
     }
 
@@ -104,6 +124,38 @@ export async function GET(request: Request) {
               department: true,
               brandModel: true,
               color: true,
+            },
+          },
+          visitorPass: {
+            select: {
+              id: true,
+              passCode: true,
+              publicToken: true,
+              entryMode: true,
+              status: true,
+              hostName: true,
+              hostDepartment: true,
+              lobbyCheckInAt: true,
+              appliedStampPolicy: {
+                select: {
+                  id: true,
+                  code: true,
+                  label: true,
+                  freeMinutes: true,
+                  waiveAllFee: true,
+                },
+              },
+            },
+          },
+          parkingPayment: {
+            select: {
+              id: true,
+              receiptCode: true,
+              netAmountThb: true,
+              discountThb: true,
+              method: true,
+              status: true,
+              paidAt: true,
             },
           },
           attachments: {
@@ -158,6 +210,7 @@ export async function GET(request: Request) {
       page,
       pageSize,
       overstayHours: settings.overstayHours,
+      parkingEnabled: settings.parkingEnabled,
     });
   } catch (err) {
     console.error("[api/logs GET] Error:", err);
@@ -169,7 +222,11 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const { session, errorResponse } = await requireApiAuth(["ADMIN", "GUARD"]);
+  const { session, errorResponse } = await requireApiAuth([
+    "ADMIN",
+    "SECURITY_SUPERVISOR",
+    "GUARD",
+  ]);
   if (errorResponse || !session) return errorResponse;
 
   const savedPaths: string[] = [];
@@ -189,18 +246,68 @@ export async function POST(request: Request) {
     const settings = await getAppSettings();
     const now = new Date();
 
+    // Validate Pre-Registration if provided
+    let preReg = null;
+    if (data.preRegistrationId) {
+      preReg = await prisma.preRegistration.findUnique({
+        where: { id: data.preRegistrationId },
+        include: {
+          hostUser: { select: { id: true, fullName: true, department: true } },
+        },
+      });
+      if (!preReg) {
+        return NextResponse.json(
+          { error: "ไม่พบข้อมูล Pre-Register ที่ระบุ" },
+          { status: 404 },
+        );
+      }
+      const eligibility = evaluatePreRegEligibility(preReg, now);
+      if (!eligibility.ok) {
+        return NextResponse.json({ error: eligibility.reason }, { status: 409 });
+      }
+    }
+
     // Auto-match registered vehicle if not explicitly passed
     let registeredVehicleId = data.registeredVehicleId || null;
-    if (!registeredVehicleId) {
+    let matchedVehicleCategory: string | null = null;
+    if (registeredVehicleId) {
+      const v = await prisma.registeredVehicle.findUnique({
+        where: { id: registeredVehicleId },
+        select: { category: true },
+      });
+      matchedVehicleCategory = v?.category ?? null;
+    } else {
       const matched = await prisma.registeredVehicle.findFirst({
         where: {
           plateNormalized,
           province: data.province,
           isActive: true,
         },
-        select: { id: true },
+        select: { id: true, category: true },
       });
-      if (matched) registeredVehicleId = matched.id;
+      if (matched) {
+        registeredVehicleId = matched.id;
+        matchedVehicleCategory = matched.category;
+      }
+    }
+
+    // Resolve internal host if specified
+    let hostUserId = data.hostUserId || preReg?.hostUserId || null;
+    let hostName = data.contactPerson?.trim() || preReg?.hostUser?.fullName || null;
+    let hostDepartment =
+      data.destination?.trim() || preReg?.hostUser?.department || null;
+
+    if (hostUserId) {
+      const host = await prisma.user.findUnique({
+        where: { id: hostUserId },
+        select: { fullName: true, department: true },
+      });
+      if (host) {
+        hostName = hostName || host.fullName;
+        hostDepartment = hostDepartment || host.department;
+      } else {
+        hostUserId = null;
+      }
     }
 
     // Prepare optional attachments before DB write
@@ -245,9 +352,76 @@ export async function POST(request: Request) {
       });
     }
 
+    // Auto-create a unified VisitorPass for external visitors or Pre-Registered entries
+    const isExemptRegistered =
+      matchedVehicleCategory &&
+      ["EMPLOYEE", "COMPANY", "VIP"].includes(matchedVehicleCategory);
+    const shouldCreatePass =
+      Boolean(preReg) ||
+      Boolean(hostUserId) ||
+      (data.createVisitorPass !== false && !isExemptRegistered);
+
     const created = await prisma.$transaction(async (tx) => {
+      let visitorPassId: string | null = null;
+      let createdPass: {
+        id: string;
+        passCode: string;
+        publicToken: string;
+        status: string;
+      } | null = null;
+
+      if (shouldCreatePass) {
+        const passCode = await generateNextVmsCode(tx, "VIS", now);
+        const publicToken = generateOpaqueToken(18);
+        const requireApproval =
+          data.requireHostApproval || Boolean(preReg?.requirePreApproval);
+        const pass = await tx.visitorPass.create({
+          data: {
+            passCode,
+            publicToken,
+            entryMode: "VEHICLE",
+            status: requireApproval ? "PENDING_HOST_APPROVAL" : "CHECKED_IN",
+            preRegistrationId: preReg?.id ?? null,
+            hostUserId,
+            hostName,
+            hostDepartment,
+            visitorName:
+              data.visitorName?.trim() ||
+              preReg?.visitorName ||
+              `ผู้ขับขี่ ${data.licensePlate.trim()}`,
+            visitorCompany:
+              data.visitorCompany?.trim() || preReg?.visitorCompany || null,
+            visitorPhone: data.visitorPhone?.trim() || preReg?.visitorPhone || null,
+            purpose: data.purpose.trim(),
+            destination: data.destination?.trim() || hostDepartment || null,
+            gateCheckInAt: now,
+            appliedStampPolicyId: preReg?.defaultStampPolicyId ?? null,
+            notes: data.notes?.trim() || null,
+          },
+          select: {
+            id: true,
+            passCode: true,
+            publicToken: true,
+            status: true,
+          },
+        });
+        visitorPassId = pass.id;
+        createdPass = pass;
+
+        if (preReg) {
+          const nextUsed = preReg.usedEntries + 1;
+          await tx.preRegistration.update({
+            where: { id: preReg.id },
+            data: {
+              usedEntries: nextUsed,
+              status: nextUsed >= preReg.maxEntries ? "USED" : preReg.status,
+            },
+          });
+        }
+      }
+
       const logCode = await generateNextLogCode(tx, now);
-      return tx.vehicleLog.create({
+      const log = await tx.vehicleLog.create({
         data: {
           logCode,
           licensePlate: data.licensePlate.trim(),
@@ -255,14 +429,15 @@ export async function POST(request: Request) {
           province: data.province.trim(),
           vehicleType: data.vehicleType,
           purpose: data.purpose.trim(),
-          destination: data.destination?.trim() || null,
-          contactPerson: data.contactPerson?.trim() || null,
-          visitorName: data.visitorName?.trim() || null,
+          destination: data.destination?.trim() || hostDepartment || null,
+          contactPerson: hostName || null,
+          visitorName: data.visitorName?.trim() || preReg?.visitorName || null,
           notes: data.notes?.trim() || null,
           status: "INSIDE",
           entryTime: now,
           guardInId: session.userId,
           registeredVehicleId,
+          visitorPassId,
           attachments:
             attachmentsToCreate.length > 0
               ? { create: attachmentsToCreate }
@@ -273,16 +448,44 @@ export async function POST(request: Request) {
           registeredVehicle: {
             select: { id: true, category: true, ownerName: true, department: true },
           },
+          visitorPass: {
+            select: {
+              id: true,
+              passCode: true,
+              publicToken: true,
+              status: true,
+              appliedStampPolicy: { select: { code: true, label: true } },
+            },
+          },
           attachments: {
             select: { id: true, kind: true, isMasked: true },
           },
         },
       });
+
+      return { log, createdPass };
     });
 
-    return NextResponse.json({ item: created }, { status: 201 });
+    let passQrDataUrl: string | null = null;
+    if (created.createdPass) {
+      const qrVal = buildPassQrValue(
+        created.createdPass.passCode,
+        created.createdPass.publicToken,
+      );
+      passQrDataUrl = await QRCode.toDataURL(qrVal, { width: 220, margin: 2 });
+    }
+
+    return NextResponse.json(
+      {
+        item: created.log,
+        passQrDataUrl,
+        passPath: created.createdPass
+          ? `/pass/${created.createdPass.publicToken}`
+          : null,
+      },
+      { status: 201 },
+    );
   } catch (err) {
-    // Rollback any saved files if DB transaction failed
     for (const p of savedPaths) {
       await deleteStoredImage(p).catch(() => {});
     }

@@ -510,8 +510,153 @@ async function main() {
     });
   }
 
+  // 6. Savety Phase 1 — Seed Security Supervisor, Reception, Parking Rates & E-Stamp Policies
+  const supervisorHash = await bcrypt.hash("super1234", 10);
+  const receptionHash = await bcrypt.hash("recep1234", 10);
+
+  await prisma.user.upsert({
+    where: { username: "supervisor01" },
+    update: {},
+    create: {
+      username: "supervisor01",
+      passwordHash: supervisorHash,
+      fullName: "หัวหน้า รปภ. ประเสริฐ รักษาการ",
+      role: "SECURITY_SUPERVISOR",
+      department: "ฝ่ายรักษาความปลอดภัย",
+      employeeCode: "SEC-001",
+      phone: "081-000-0101",
+      isActive: true,
+    },
+  });
+
+  await prisma.user.upsert({
+    where: { username: "reception01" },
+    update: {},
+    create: {
+      username: "reception01",
+      passwordHash: receptionHash,
+      fullName: "คุณพิมพ์ชนก จุดต้อนรับล็อบบี้",
+      role: "RECEPTION",
+      department: "ประชาสัมพันธ์ / ต้อนรับ",
+      employeeCode: "REC-001",
+      buildingFloor: "อาคาร A ชั้น 1",
+      phone: "02-111-0001",
+      isActive: true,
+    },
+  });
+
+  const parkingSettingDefaults: Array<[string, string]> = [
+    [SETTING_KEYS.PARKING_ENABLED, "true"],
+    [SETTING_KEYS.PARKING_PROMPTPAY_ID, "0105559999999"],
+    [SETTING_KEYS.PARKING_PROMPTPAY_NAME, "บริษัท ตัวอย่าง จำกัด"],
+    [SETTING_KEYS.THERMAL_SLIP_WIDTH, "80mm"],
+  ];
+  for (const [key, value] of parkingSettingDefaults) {
+    await prisma.systemSetting.upsert({
+      where: { key },
+      update: {},
+      create: { key, value },
+    });
+  }
+
+  const defaultParkingRules: Array<{
+    name: string;
+    vehicleType: VehicleType;
+    gracePeriodMin: number;
+    hourlyRateThb: number;
+    roundUpAfterMin: number;
+    dailyMaxThb: number;
+    overnightFeeThb: number;
+  }> = [
+    {
+      name: "รถยนต์ส่วนบุคคล",
+      vehicleType: "CAR",
+      gracePeriodMin: 30,
+      hourlyRateThb: 20,
+      roundUpAfterMin: 15,
+      dailyMaxThb: 200,
+      overnightFeeThb: 200,
+    },
+    {
+      name: "รถจักรยานยนต์",
+      vehicleType: "MOTORCYCLE",
+      gracePeriodMin: 30,
+      hourlyRateThb: 10,
+      roundUpAfterMin: 15,
+      dailyMaxThb: 50,
+      overnightFeeThb: 50,
+    },
+    {
+      name: "รถกระบะ / รถตู้ / รถส่งของ",
+      vehicleType: "PICKUP_TRUCK",
+      gracePeriodMin: 30,
+      hourlyRateThb: 30,
+      roundUpAfterMin: 15,
+      dailyMaxThb: 300,
+      overnightFeeThb: 300,
+    },
+    {
+      name: "รถแท็กซี่ / ไรเดอร์",
+      vehicleType: "TAXI_RIDER",
+      gracePeriodMin: 20,
+      hourlyRateThb: 20,
+      roundUpAfterMin: 15,
+      dailyMaxThb: 200,
+      overnightFeeThb: 200,
+    },
+    {
+      name: "รถอื่นๆ",
+      vehicleType: "OTHER",
+      gracePeriodMin: 30,
+      hourlyRateThb: 20,
+      roundUpAfterMin: 15,
+      dailyMaxThb: 200,
+      overnightFeeThb: 200,
+    },
+  ];
+
+  for (const rule of defaultParkingRules) {
+    await prisma.parkingRateRule.upsert({
+      where: { vehicleType: rule.vehicleType },
+      update: {},
+      create: rule,
+    });
+  }
+
+  const defaultStampPolicies = [
+    {
+      code: "FREE_2H",
+      label: "ประทับตราจอดฟรี 2 ชั่วโมง",
+      freeMinutes: 120,
+      waiveAllFee: false,
+      allowedRoles: "STAFF,RECEPTION,SECURITY_SUPERVISOR,ADMIN",
+    },
+    {
+      code: "FREE_4H",
+      label: "ประทับตราจอดฟรี 4 ชั่วโมง (ประชุม/ผู้รับเหมา)",
+      freeMinutes: 240,
+      waiveAllFee: false,
+      allowedRoles: "STAFF,RECEPTION,SECURITY_SUPERVISOR,ADMIN",
+    },
+    {
+      code: "FREE_ALL_DAY",
+      label: "ยกเว้นค่าจอดทั้งหมด (VIP / แขกผู้บริหาร)",
+      freeMinutes: 0,
+      waiveAllFee: true,
+      allowedRoles: "RECEPTION,SECURITY_SUPERVISOR,ADMIN",
+    },
+  ];
+
+  for (const policy of defaultStampPolicies) {
+    await prisma.parkingStampPolicy.upsert({
+      where: { code: policy.code },
+      update: {},
+      create: policy,
+    });
+  }
+
   console.log(
-    "[seed] Done! Logins: admin/admin1234, admin_hq/admin1234, guard01/guard1234, staff01/staff1234",
+    "[seed] Done! Logins: admin/admin1234, supervisor01/super1234, guard01/guard1234, reception01/recep1234, staff01/staff1234",
   );
 }
 

@@ -59,6 +59,18 @@ export async function PATCH(
     if (parsed.data.department !== undefined) {
       data.department = parsed.data.department || null;
     }
+    if (parsed.data.email !== undefined) {
+      data.email = parsed.data.email?.trim() || null;
+    }
+    if (parsed.data.phone !== undefined) {
+      data.phone = parsed.data.phone?.trim() || null;
+    }
+    if (parsed.data.employeeCode !== undefined) {
+      data.employeeCode = parsed.data.employeeCode?.trim() || null;
+    }
+    if (parsed.data.buildingFloor !== undefined) {
+      data.buildingFloor = parsed.data.buildingFloor?.trim() || null;
+    }
     if (parsed.data.zoneId !== undefined && !session.zoneId) {
       data.zoneId = parsed.data.zoneId || null;
     }
@@ -76,6 +88,10 @@ export async function PATCH(
         fullName: true,
         role: true,
         department: true,
+        email: true,
+        phone: true,
+        employeeCode: true,
+        buildingFloor: true,
         zoneId: true,
         zone: { select: { id: true, name: true } },
         isActive: true,

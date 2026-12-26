@@ -203,7 +203,7 @@ export async function deleteStoredImage(
  * Evaluates PDPA access policy for viewing a stored photo attachment.
  */
 export function canViewAttachment(params: {
-  role: "ADMIN" | "GUARD" | "STAFF";
+  role: "ADMIN" | "SECURITY_SUPERVISOR" | "GUARD" | "RECEPTION" | "STAFF";
   userId: string;
   attachmentKind: "VEHICLE_PHOTO" | "ID_CARD_PHOTO";
   logGuardInId: string;
@@ -215,7 +215,7 @@ export function canViewAttachment(params: {
   if (params.role === "STAFF") return false;
   if (params.attachmentKind === "VEHICLE_PHOTO") return true;
 
-  // ID_CARD_PHOTO for GUARD role: strictly controlled by PDPA setting and 12-hour shift window
+  // ID_CARD_PHOTO for GUARD / SECURITY_SUPERVISOR / RECEPTION: strictly controlled by PDPA setting and 12-hour shift window
   if (!params.guardCanViewOwnIdPhoto) return false;
   if (params.logGuardInId !== params.userId) return false;
 

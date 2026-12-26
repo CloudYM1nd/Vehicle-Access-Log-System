@@ -2,7 +2,35 @@ import { SignJWT, jwtVerify } from "jose";
 
 export const SESSION_COOKIE_NAME = "val_session";
 
-export type AppUserRole = "ADMIN" | "GUARD" | "STAFF";
+export type AppUserRole =
+  | "ADMIN"
+  | "SECURITY_SUPERVISOR"
+  | "GUARD"
+  | "RECEPTION"
+  | "STAFF";
+
+export const VALID_APP_ROLES = new Set<AppUserRole>([
+  "ADMIN",
+  "SECURITY_SUPERVISOR",
+  "GUARD",
+  "RECEPTION",
+  "STAFF",
+]);
+
+export function getDefaultHomeRoute(role: AppUserRole): string {
+  switch (role) {
+    case "ADMIN":
+      return "/dashboard";
+    case "SECURITY_SUPERVISOR":
+      return "/inside";
+    case "GUARD":
+      return "/check-in";
+    case "RECEPTION":
+      return "/reception";
+    case "STAFF":
+      return "/portal";
+  }
+}
 
 export interface SessionPayload {
   userId: string;
@@ -63,9 +91,8 @@ export async function verifySessionToken(
       typeof payload.userId !== "string" ||
       typeof payload.username !== "string" ||
       typeof payload.fullName !== "string" ||
-      (payload.role !== "ADMIN" &&
-        payload.role !== "GUARD" &&
-        payload.role !== "STAFF")
+      typeof payload.role !== "string" ||
+      !VALID_APP_ROLES.has(payload.role as AppUserRole)
     ) {
       return null;
     }
@@ -73,7 +100,7 @@ export async function verifySessionToken(
       userId: payload.userId,
       username: payload.username,
       fullName: payload.fullName,
-      role: payload.role,
+      role: payload.role as AppUserRole,
       department:
         typeof payload.department === "string" ? payload.department : null,
       zoneId: typeof payload.zoneId === "string" ? payload.zoneId : null,

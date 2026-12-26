@@ -177,7 +177,10 @@ export async function generateNextFleetCode(
  * Zone Admin manages strictly their assigned zoneId.
  */
 export function canManageZone(
-  session: { role: "ADMIN" | "GUARD" | "STAFF"; zoneId?: string | null },
+  session: {
+    role: "ADMIN" | "SECURITY_SUPERVISOR" | "GUARD" | "RECEPTION" | "STAFF";
+    zoneId?: string | null;
+  },
   targetZoneId: string,
 ): boolean {
   if (session.role !== "ADMIN") return false;
@@ -191,8 +194,14 @@ export function canManageZone(
  * - Zone Admin may manage ONLY accounts inside their own zone and NEVER Super Admins.
  */
 export function canAdminManageUser(
-  actor: { role: "ADMIN" | "GUARD" | "STAFF"; zoneId?: string | null },
-  target: { role: "ADMIN" | "GUARD" | "STAFF"; zoneId?: string | null },
+  actor: {
+    role: "ADMIN" | "SECURITY_SUPERVISOR" | "GUARD" | "RECEPTION" | "STAFF";
+    zoneId?: string | null;
+  },
+  target: {
+    role: "ADMIN" | "SECURITY_SUPERVISOR" | "GUARD" | "RECEPTION" | "STAFF";
+    zoneId?: string | null;
+  },
 ): boolean {
   if (actor.role !== "ADMIN") return false;
   if (!actor.zoneId) return true; // Super Admin

@@ -14,28 +14,38 @@ export async function runRetentionPurge(actor: {
   actorName: string;
 }): Promise<RetentionRunSummary> {
   const now = new Date();
-  const expired = await prisma.logAttachment.findMany({
-    where: {
-      deletedAt: null,
-      expiresAt: { lte: now },
-    },
-    select: {
-      id: true,
-      storagePath: true,
-      kind: true,
-    },
-  });
+  const [expiredLogs, expiredVisitors] = await Promise.all([
+    prisma.logAttachment.findMany({
+      where: {
+        deletedAt: null,
+        expiresAt: { lte: now },
+      },
+      select: {
+        id: true,
+        storagePath: true,
+        kind: true,
+      },
+    }),
+    prisma.visitorAttachment.findMany({
+      where: {
+        deletedAt: null,
+        expiresAt: { lte: now },
+      },
+      select: {
+        id: true,
+        storagePath: true,
+        kind: true,
+      },
+    }),
+  ]);
 
   let deletedFiles = 0;
   let missingFiles = 0;
 
-  for (const item of expired) {
+  for (const item of expiredLogs) {
     const removed = await deleteStoredImage(item.storagePath);
-    if (removed) {
-      deletedFiles += 1;
-    } else {
-      missingFiles += 1;
-    }
+    if (removed) deletedFiles += 1;
+    else missingFiles += 1;
 
     await prisma.logAttachment.update({
       where: { id: item.id },
@@ -43,15 +53,28 @@ export async function runRetentionPurge(actor: {
     });
   }
 
+  for (const item of expiredVisitors) {
+    const removed = await deleteStoredImage(item.storagePath);
+    if (removed) deletedFiles += 1;
+    else missingFiles += 1;
+
+    await prisma.visitorAttachment.update({
+      where: { id: item.id },
+      data: { deletedAt: now },
+    });
+  }
+
+  const totalScanned = expiredLogs.length + expiredVisitors.length;
+
   await recordAuditLog({
     userId: actor.userId ?? null,
     actorName: actor.actorName,
     action: "PURGE_EXPIRED_PHOTOS",
-    details: `ล้างไฟล์ภาพหมดอายุตาม PDPA: ตรวจสอบ ${expired.length} รายการ (ลบไฟล์จริง ${deletedFiles} ไฟล์, ไม่พบไฟล์บนดิสก์ ${missingFiles} ไฟล์)`,
+    details: `ล้างไฟล์ภาพหมดอายุตาม PDPA: ตรวจสอบ ${totalScanned} รายการ (ลบไฟล์จริง ${deletedFiles} ไฟล์, ไม่พบไฟล์บนดิสก์ ${missingFiles} ไฟล์)`,
   });
 
   return {
-    scanned: expired.length,
+    scanned: totalScanned,
     deletedFiles,
     missingFiles,
     ranAt: now.toISOString(),

@@ -11,7 +11,12 @@ export async function GET(
   _request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
-  const { session, errorResponse } = await requireApiAuth(["ADMIN", "GUARD"]);
+  const { session, errorResponse } = await requireApiAuth([
+    "ADMIN",
+    "SECURITY_SUPERVISOR",
+    "GUARD",
+    "RECEPTION",
+  ]);
   if (errorResponse || !session) return errorResponse;
 
   try {
@@ -23,6 +28,12 @@ export async function GET(
         guardIn: { select: { id: true, fullName: true, username: true } },
         guardOut: { select: { id: true, fullName: true, username: true } },
         registeredVehicle: true,
+        visitorPass: {
+          include: { appliedStampPolicy: true },
+        },
+        parkingPayment: {
+          include: { collectedBy: { select: { fullName: true } } },
+        },
         attachments: true,
       },
     });
@@ -51,7 +62,7 @@ export async function GET(
         }),
     }));
 
-    return NextResponse.json({ item: { ...item, attachments } });
+    return NextResponse.json({ item: { ...item, attachments }, settings });
   } catch (err) {
     console.error("[api/logs/[id] GET] Error:", err);
     return NextResponse.json(
@@ -65,7 +76,11 @@ export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
-  const { session, errorResponse } = await requireApiAuth(["ADMIN", "GUARD"]);
+  const { session, errorResponse } = await requireApiAuth([
+    "ADMIN",
+    "SECURITY_SUPERVISOR",
+    "GUARD",
+  ]);
   if (errorResponse || !session) return errorResponse;
 
   try {

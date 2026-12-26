@@ -10,8 +10,15 @@ datasource db {
 
 enum UserRole {
   ADMIN
+  SECURITY_SUPERVISOR
   GUARD
+  RECEPTION
   STAFF
+}
+
+enum AuthProvider {
+  LOCAL
+  ENTRA_ID
 }
 
 enum VehicleType {
@@ -108,18 +115,24 @@ enum MaintenanceStatus {
 }
 
 model User {
-  id           String   @id @default(cuid())
-  username     String   @unique
-  passwordHash String
-  fullName     String
-  role         UserRole @default(GUARD)
-  department   String?
-  zoneId       String?
-  isActive     Boolean  @default(true)
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  id             String       @id @default(cuid())
+  username       String       @unique
+  passwordHash   String
+  fullName       String
+  role           UserRole     @default(GUARD)
+  department     String?
+  email          String?      @unique
+  phone          String?
+  employeeCode   String?      @unique
+  buildingFloor  String?
+  authProvider   AuthProvider @default(LOCAL)
+  externalAuthId String?      @unique
+  zoneId         String?
+  isActive       Boolean      @default(true)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
 
-  zone           FleetZone?  @relation(fields: [zoneId], references: [id], onDelete: SetNull)
+  zone           FleetZone?   @relation(fields: [zoneId], references: [id], onDelete: SetNull)
   logsCheckedIn  VehicleLog[] @relation("GuardIn")
   logsCheckedOut VehicleLog[] @relation("GuardOut")
   auditLogs      AuditLog[]
@@ -132,6 +145,14 @@ model User {
   fleetIncidentsReported    FleetIncident[]    @relation("IncidentReporter")
   fleetMaintenanceCreated   FleetMaintenance[] @relation("MaintenanceCreator")
   fleetMaintenanceCompleted FleetMaintenance[] @relation("MaintenanceCompleter")
+
+  // Phase 3 (Savety Expansion — Phase 1 VMS & Smart Parking)
+  preRegistrationsHosted   PreRegistration[] @relation("PreRegHost")
+  visitorPassesHosted      VisitorPass[]     @relation("PassHost")
+  visitorPassesLobbyIn     VisitorPass[]     @relation("PassLobbyIn")
+  visitorPassesCheckedOut  VisitorPass[]     @relation("PassOutBy")
+  eStampsPerformed         EStampRecord[]    @relation("EStampActor")
+  parkingPaymentsCollected ParkingPayment[]  @relation("ParkingCollector")
 }
 
 model RegisteredVehicle {
@@ -177,12 +198,15 @@ model VehicleLog {
   guardInId           String
   guardOutId          String?
   registeredVehicleId String?
+  visitorPassId       String?     @unique
   createdAt           DateTime    @default(now())
   updatedAt           DateTime    @updatedAt
 
   guardIn           User               @relation("GuardIn", fields: [guardInId], references: [id])
   guardOut          User?              @relation("GuardOut", fields: [guardOutId], references: [id])
   registeredVehicle RegisteredVehicle? @relation(fields: [registeredVehicleId], references: [id], onDelete: SetNull)
+  visitorPass       VisitorPass?       @relation(fields: [visitorPassId], references: [id], onDelete: SetNull)
+  parkingPayment    ParkingPayment?
   attachments       LogAttachment[]
 
   @@index([status, entryTime])
@@ -445,4 +469,221 @@ model FleetMaintenance {
 
   @@index([zoneId, status])
   @@index([vehicleId, status])
+}
+
+// ============================================================
+// Savety Expansion — Phase 1: Unified VMS, Pre-Register QR,
+// Dual E-Stamp & Smart Parking System
+// ============================================================
+
+enum VisitorEntryMode {
+  VEHICLE
+  WALK_IN
+  VEHICLE_AND_LOBBY
+}
+
+enum PreRegType {
+  SINGLE_VISIT
+  MULTI_DAY
+}
+
+enum PreRegStatus {
+  DRAFT_INVITE
+  ACTIVE
+  USED
+  EXPIRED
+  CANCELLED
+}
+
+enum VisitorPassStatus {
+  PENDING_HOST_APPROVAL
+  APPROVED
+  REJECTED
+  CHECKED_IN
+  CHECKED_OUT
+}
+
+enum EStampAction {
+  PRE_ENTRY_APPROVE
+  PRE_ENTRY_REJECT
+  EXIT_PARKING_STAMP
+}
+
+enum PaymentMethod {
+  FREE_WAIVED
+  CASH
+  PROMPTPAY_QR
+  COMPANY_BILLING
+}
+
+enum PaymentStatus {
+  WAIVED
+  PAID
+  VOIDED
+}
+
+model PreRegistration {
+  id                   String       @id @default(cuid())
+  preRegCode           String       @unique
+  inviteToken          String       @unique
+  qrSecretHash         String       @unique
+  type                 PreRegType   @default(SINGLE_VISIT)
+  status               PreRegStatus @default(ACTIVE)
+  hostUserId           String
+  hostDepartment       String?
+  visitorName          String?
+  visitorCompany       String?
+  visitorPhone         String?
+  visitorEmail         String?
+  expectedPlate        String?
+  expectedProvince     String?
+  expectedVehicleType  VehicleType?
+  purpose              String
+  destination          String?
+  validFrom            DateTime
+  validUntil           DateTime
+  maxEntries           Int          @default(1)
+  usedEntries          Int          @default(0)
+  requirePreApproval   Boolean      @default(false)
+  defaultStampPolicyId String?
+  notes                String?
+  createdAt            DateTime     @default(now())
+  updatedAt            DateTime     @updatedAt
+
+  hostUser           User                @relation("PreRegHost", fields: [hostUserId], references: [id])
+  defaultStampPolicy ParkingStampPolicy? @relation(fields: [defaultStampPolicyId], references: [id], onDelete: SetNull)
+  passes             VisitorPass[]
+
+  @@index([hostUserId, status])
+  @@index([validFrom, validUntil])
+  @@index([expectedPlate])
+}
+
+model VisitorPass {
+  id                   String            @id @default(cuid())
+  passCode             String            @unique
+  publicToken          String            @unique
+  entryMode            VisitorEntryMode  @default(VEHICLE)
+  status               VisitorPassStatus @default(CHECKED_IN)
+  preRegistrationId    String?
+  hostUserId           String?
+  hostName             String?
+  hostDepartment       String?
+  visitorName          String
+  visitorCompany       String?
+  visitorPhone         String?
+  visitorCount         Int               @default(1)
+  purpose              String
+  destination          String?
+  badgeNumber          String?
+  gateCheckInAt        DateTime?
+  lobbyCheckInAt       DateTime?
+  lobbyCheckInById     String?
+  checkOutAt           DateTime?
+  checkedOutById       String?
+  appliedStampPolicyId String?
+  hostNotifiedAt       DateTime?
+  notes                String?
+  createdAt            DateTime          @default(now())
+  updatedAt            DateTime          @updatedAt
+
+  preRegistration    PreRegistration?    @relation(fields: [preRegistrationId], references: [id], onDelete: SetNull)
+  hostUser           User?               @relation("PassHost", fields: [hostUserId], references: [id], onDelete: SetNull)
+  lobbyCheckInBy     User?               @relation("PassLobbyIn", fields: [lobbyCheckInById], references: [id], onDelete: SetNull)
+  checkedOutBy       User?               @relation("PassOutBy", fields: [checkedOutById], references: [id], onDelete: SetNull)
+  appliedStampPolicy ParkingStampPolicy? @relation(fields: [appliedStampPolicyId], references: [id], onDelete: SetNull)
+  vehicleLog         VehicleLog?
+  eStamps            EStampRecord[]
+  attachments        VisitorAttachment[]
+
+  @@index([status, createdAt])
+  @@index([hostUserId, status])
+  @@index([passCode])
+}
+
+model EStampRecord {
+  id            String       @id @default(cuid())
+  visitorPassId String
+  stampedById   String
+  action        EStampAction
+  stampPolicyId String?
+  note          String?
+  createdAt     DateTime     @default(now())
+
+  visitorPass VisitorPass         @relation(fields: [visitorPassId], references: [id], onDelete: Cascade)
+  stampedBy   User                @relation("EStampActor", fields: [stampedById], references: [id])
+  stampPolicy ParkingStampPolicy? @relation(fields: [stampPolicyId], references: [id], onDelete: SetNull)
+
+  @@index([visitorPassId, createdAt])
+}
+
+model VisitorAttachment {
+  id            String    @id @default(cuid())
+  visitorPassId String
+  kind          String
+  storagePath   String
+  mimeType      String
+  sizeBytes     Int
+  isMasked      Boolean   @default(false)
+  expiresAt     DateTime
+  deletedAt     DateTime?
+  createdAt     DateTime  @default(now())
+
+  visitorPass VisitorPass @relation(fields: [visitorPassId], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt, deletedAt])
+  @@index([visitorPassId])
+}
+
+model ParkingRateRule {
+  id              String      @id @default(cuid())
+  name            String
+  vehicleType     VehicleType @unique
+  gracePeriodMin  Int         @default(30)
+  hourlyRateThb   Int         @default(20)
+  roundUpAfterMin Int         @default(15)
+  dailyMaxThb     Int?
+  overnightFeeThb Int         @default(200)
+  isActive        Boolean     @default(true)
+  updatedAt       DateTime    @updatedAt
+}
+
+model ParkingStampPolicy {
+  id           String   @id @default(cuid())
+  code         String   @unique
+  label        String
+  freeMinutes  Int      @default(120)
+  waiveAllFee  Boolean  @default(false)
+  allowedRoles String   @default("STAFF,RECEPTION,SECURITY_SUPERVISOR,ADMIN")
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  preRegistrations PreRegistration[]
+  visitorPasses    VisitorPass[]
+  eStampRecords    EStampRecord[]
+}
+
+model ParkingPayment {
+  id                 String        @id @default(cuid())
+  receiptCode        String        @unique
+  vehicleLogId       String        @unique
+  durationMinutes    Int
+  freeMinutesApplied Int           @default(0)
+  billableMinutes    Int           @default(0)
+  grossAmountThb     Int           @default(0)
+  discountThb        Int           @default(0)
+  netAmountThb       Int           @default(0)
+  method             PaymentMethod @default(FREE_WAIVED)
+  status             PaymentStatus @default(WAIVED)
+  collectedById      String?
+  promptPayRef       String?
+  slipStoragePath    String?
+  paidAt             DateTime      @default(now())
+  notes              String?
+
+  vehicleLog  VehicleLog @relation(fields: [vehicleLogId], references: [id], onDelete: Cascade)
+  collectedBy User?      @relation("ParkingCollector", fields: [collectedById], references: [id], onDelete: SetNull)
+
+  @@index([paidAt, status])
 }
