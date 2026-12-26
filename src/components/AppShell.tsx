@@ -25,6 +25,10 @@ import {
   QrCode,
   BadgeCheck,
   Building2,
+  ClipboardCheck,
+  Route,
+  FileWarning,
+  SlidersHorizontal,
 } from "lucide-react";
 import type { AppUserRole } from "@/lib/session-token";
 
@@ -185,6 +189,36 @@ export function AppShell({
     { href: "/history", label: "ประวัติเข้า-ออก", shortLabel: "ประวัติ", icon: History },
   ];
 
+  const guardControlNav = [
+    {
+      href: "/guard/attendance",
+      label: "ลงเวลาเข้า-ออกกะ รปภ.",
+      shortLabel: "ลงเวลา",
+      icon: ClipboardCheck,
+    },
+    {
+      href: "/guard/tour",
+      label: "เดินตรวจตรา (Guard Tour)",
+      shortLabel: "เดินตรวจ",
+      icon: Route,
+    },
+    {
+      href: "/guard/incidents",
+      label: "สมุดบันทึกเหตุการณ์ รปภ.",
+      shortLabel: "เหตุการณ์",
+      icon: FileWarning,
+    },
+  ];
+
+  const patrolConfigNav = [
+    {
+      href: "/admin/patrol",
+      label: "ตั้งค่าป้อม / จุดตรวจ / สายตรวจ",
+      shortLabel: "สายตรวจ",
+      icon: SlidersHorizontal,
+    },
+  ];
+
   const receptionNav = [
     {
       href: "/reception",
@@ -277,13 +311,19 @@ export function AppShell({
     : isReception
       ? [receptionNav[0], portalNav[0]]
       : isGuard || isSupervisor
-        ? [guardhouseNav[0], guardhouseNav[1], receptionNav[0], guardhouseNav[4]]
+        ? [
+            guardhouseNav[0],
+            guardhouseNav[1],
+            guardControlNav[0],
+            guardControlNav[1],
+            guardControlNav[2],
+          ]
         : [
             adminSystemNav[0],
             guardhouseNav[0],
-            guardhouseNav[1],
+            guardControlNav[1],
+            guardControlNav[2],
             receptionNav[0],
-            portalNav[0],
           ];
 
   const roleLabel =
@@ -382,32 +422,81 @@ export function AppShell({
           )}
 
           {canUseGate && (
-            <div>
-              <p className="px-3 mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                หน้างานป้อม รปภ. (Base)
-              </p>
-              <ul className="space-y-1">
-                {guardhouseNav.map((item) => {
-                  const Icon = item.icon;
-                  const active = pathname === item.href;
-                  return (
-                    <li key={item.href}>
-                      <Link
-                        href={item.href}
-                        className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition ${
-                          active
-                            ? "bg-sky-600 text-white shadow-sm"
-                            : "text-slate-300 hover:bg-slate-800 hover:text-white"
-                        }`}
-                      >
-                        <Icon className="w-5 h-5 shrink-0" />
-                        <span>{item.label}</span>
-                      </Link>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
+            <>
+              <div>
+                <p className="px-3 mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  หน้างานป้อม รปภ. (Base)
+                </p>
+                <ul className="space-y-1">
+                  {guardhouseNav.map((item) => {
+                    const Icon = item.icon;
+                    const active = pathname === item.href;
+                    return (
+                      <li key={item.href}>
+                        <Link
+                          href={item.href}
+                          className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition ${
+                            active
+                              ? "bg-sky-600 text-white shadow-sm"
+                              : "text-slate-300 hover:bg-slate-800 hover:text-white"
+                          }`}
+                        >
+                          <Icon className="w-5 h-5 shrink-0" />
+                          <span>{item.label}</span>
+                        </Link>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+
+              <div>
+                <p className="px-3 mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  ควบคุมงาน รปภ. (Guard Control)
+                </p>
+                <ul className="space-y-1">
+                  {guardControlNav.map((item) => {
+                    const Icon = item.icon;
+                    const active = pathname === item.href;
+                    return (
+                      <li key={item.href}>
+                        <Link
+                          href={item.href}
+                          className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition ${
+                            active
+                              ? "bg-emerald-600 text-white shadow-sm"
+                              : "text-slate-300 hover:bg-slate-800 hover:text-white"
+                          }`}
+                        >
+                          <Icon className="w-5 h-5 shrink-0" />
+                          <span>{item.label}</span>
+                        </Link>
+                      </li>
+                    );
+                  })}
+                  {(isAdmin || isSupervisor) &&
+                    patrolConfigNav.map((item) => {
+                      const Icon = item.icon;
+                      const active = pathname === item.href;
+                      return (
+                        <li key={item.href}>
+                          <Link
+                            href={item.href}
+                            className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition ${
+                              active
+                                ? "bg-purple-600 text-white shadow-sm"
+                                : "text-slate-300 hover:bg-slate-800 hover:text-white"
+                            }`}
+                          >
+                            <Icon className="w-5 h-5 shrink-0" />
+                            <span>{item.label}</span>
+                          </Link>
+                        </li>
+                      );
+                    })}
+                </ul>
+              </div>
+            </>
           )}
 
           {isStaff && (

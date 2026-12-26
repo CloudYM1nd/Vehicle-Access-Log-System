@@ -14,7 +14,7 @@ export async function runRetentionPurge(actor: {
   actorName: string;
 }): Promise<RetentionRunSummary> {
   const now = new Date();
-  const [expiredLogs, expiredVisitors] = await Promise.all([
+  const [expiredLogs, expiredVisitors, expiredIncidentPhotos] = await Promise.all([
     prisma.logAttachment.findMany({
       where: {
         deletedAt: null,
@@ -35,6 +35,16 @@ export async function runRetentionPurge(actor: {
         id: true,
         storagePath: true,
         kind: true,
+      },
+    }),
+    prisma.securityIncidentPhoto.findMany({
+      where: {
+        deletedAt: null,
+        expiresAt: { lte: now },
+      },
+      select: {
+        id: true,
+        storagePath: true,
       },
     }),
   ]);
@@ -64,7 +74,19 @@ export async function runRetentionPurge(actor: {
     });
   }
 
-  const totalScanned = expiredLogs.length + expiredVisitors.length;
+  for (const item of expiredIncidentPhotos) {
+    const removed = await deleteStoredImage(item.storagePath);
+    if (removed) deletedFiles += 1;
+    else missingFiles += 1;
+
+    await prisma.securityIncidentPhoto.update({
+      where: { id: item.id },
+      data: { deletedAt: now },
+    });
+  }
+
+  const totalScanned =
+    expiredLogs.length + expiredVisitors.length + expiredIncidentPhotos.length;
 
   await recordAuditLog({
     userId: actor.userId ?? null,

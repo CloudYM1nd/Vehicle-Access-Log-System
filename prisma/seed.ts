@@ -655,6 +655,128 @@ async function main() {
     });
   }
 
+  // 7. Savety Phase 2 — Seed Guard Shifts, Posts, Patrol Checkpoints & Default Route
+  const defaultShifts = [
+    {
+      name: "กะเช้า (06:00 - 18:00)",
+      startTimeHHMM: "06:00",
+      endTimeHHMM: "18:00",
+      graceLateMin: 15,
+    },
+    {
+      name: "กะดึก (18:00 - 06:00)",
+      startTimeHHMM: "18:00",
+      endTimeHHMM: "06:00",
+      graceLateMin: 15,
+    },
+  ];
+  for (const shift of defaultShifts) {
+    await prisma.guardShiftTemplate.upsert({
+      where: { name: shift.name },
+      update: {},
+      create: shift,
+    });
+  }
+
+  const defaultPosts = [
+    {
+      code: "POST-GATE-1",
+      qrSecret: "POST-GATE-1-MAIN",
+      name: "ป้อมทางเข้าหลัก (ประตู 1)",
+      location: "ทางเข้าหน้าโครงการ",
+    },
+    {
+      code: "POST-LOBBY-A",
+      qrSecret: "POST-LOBBY-A-MAIN",
+      name: "จุดตรวจล็อบบี้ อาคาร A",
+      location: "อาคาร A ชั้น 1",
+    },
+  ];
+  for (const post of defaultPosts) {
+    await prisma.guardPost.upsert({
+      where: { code: post.code },
+      update: {},
+      create: post,
+    });
+  }
+
+  const defaultCheckpoints = [
+    {
+      code: "CP-01",
+      qrSecret: "CP-01-GATE1",
+      name: "ป้อมทางเข้าหลัก ประตู 1",
+      zoneLabel: "โซนด้านหน้า",
+      description: "ตรวจเช็กไม้กั้น กล้องวงจรปิด และไฟส่องสว่างทางเข้า",
+    },
+    {
+      code: "CP-02",
+      qrSecret: "CP-02-PARK-B1",
+      name: "ลานจอดรถชั้นใต้ดิน B1",
+      zoneLabel: "อาคาร A",
+      description: "ตรวจเช็กความเรียบร้อยลานจอดรถและทางหนีไฟ",
+    },
+    {
+      code: "CP-03",
+      qrSecret: "CP-03-ELEC-ROOM",
+      name: "ห้องไฟฟ้าและตู้ MDB อาคาร A",
+      zoneLabel: "อาคาร A",
+      description: "ตรวจสอบประตูห้องไฟฟ้าล็อกสนิท ไม่มีกลิ่นไหม้หรือเสียงผิดปกติ",
+    },
+    {
+      code: "CP-04",
+      qrSecret: "CP-04-WAREHOUSE",
+      name: "คลังสินค้าและจุดโหลดสินค้าด้านหลัง",
+      zoneLabel: "โซนโรงงาน",
+      description: "ตรวจเช็กประตูล็อกโกดังและรั้วด้านหลัง",
+    },
+    {
+      code: "CP-05",
+      qrSecret: "CP-05-EAST-FENCE",
+      name: "แนวรั้วด้านตะวันออก / ประตูหนีไฟ",
+      zoneLabel: "โซนโรงงาน",
+      description: "ตรวจสอบแนวรั้วรอบโครงการและไฟส่องสว่างรอบนอก",
+    },
+  ];
+
+  const savedCheckpoints = [];
+  for (const cp of defaultCheckpoints) {
+    const saved = await prisma.patrolCheckpoint.upsert({
+      where: { code: cp.code },
+      update: {},
+      create: cp,
+    });
+    savedCheckpoints.push(saved);
+  }
+
+  const defaultRoute = await prisma.patrolRoute.upsert({
+    where: { name: "สายตรวจรอบอาคารสำนักงานและโรงงาน" },
+    update: {},
+    create: {
+      name: "สายตรวจรอบอาคารสำนักงานและโรงงาน",
+      description: "รอบเดินตรวจมาตรฐาน 5 จุดสำคัญ (ทุก 1 ชั่วโมง)",
+      intervalMinutes: 60,
+      maxDurationMinutes: 45,
+    },
+  });
+
+  for (let i = 0; i < savedCheckpoints.length; i += 1) {
+    const cp = savedCheckpoints[i];
+    await prisma.patrolRouteCheckpoint.upsert({
+      where: {
+        routeId_checkpointId: {
+          routeId: defaultRoute.id,
+          checkpointId: cp.id,
+        },
+      },
+      update: { sequenceNo: i + 1 },
+      create: {
+        routeId: defaultRoute.id,
+        checkpointId: cp.id,
+        sequenceNo: i + 1,
+      },
+    });
+  }
+
   console.log(
     "[seed] Done! Logins: admin/admin1234, supervisor01/super1234, guard01/guard1234, reception01/recep1234, staff01/staff1234",
   );

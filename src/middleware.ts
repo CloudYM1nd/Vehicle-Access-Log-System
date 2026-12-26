@@ -99,19 +99,24 @@ export async function middleware(request: NextRequest) {
 
   const homeUrl = getDefaultHomeRoute(session.role);
 
-  // Admin-only routes
+  // Admin-only routes (note: /admin/patrol also permits SECURITY_SUPERVISOR)
+  const isSupervisorPatrolAdmin =
+    pathname.startsWith("/admin/patrol") ||
+    pathname.startsWith("/api/guard/config");
+
   const isAdminOnly =
-    pathname.startsWith("/admin") ||
-    pathname.startsWith("/dashboard") ||
-    pathname === "/fleet" ||
-    pathname.startsWith("/fleet/bookings") ||
-    pathname.startsWith("/fleet/maintenance") ||
-    pathname.startsWith("/fleet/reports") ||
-    pathname.startsWith("/api/admin") ||
-    pathname.startsWith("/api/dashboard") ||
-    pathname.startsWith("/api/reports") ||
-    pathname.startsWith("/api/fleet/dashboard") ||
-    pathname.startsWith("/api/fleet/reports");
+    !isSupervisorPatrolAdmin &&
+    (pathname.startsWith("/admin") ||
+      pathname.startsWith("/dashboard") ||
+      pathname === "/fleet" ||
+      pathname.startsWith("/fleet/bookings") ||
+      pathname.startsWith("/fleet/maintenance") ||
+      pathname.startsWith("/fleet/reports") ||
+      pathname.startsWith("/api/admin") ||
+      pathname.startsWith("/api/dashboard") ||
+      pathname.startsWith("/api/reports") ||
+      pathname.startsWith("/api/fleet/dashboard") ||
+      pathname.startsWith("/api/fleet/reports"));
 
   if (isAdminOnly && session.role !== "ADMIN") {
     if (pathname.startsWith("/api/")) {
@@ -123,7 +128,21 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(new URL(homeUrl, request.url));
   }
 
-  // Gate / Guardhouse routes (ADMIN, SECURITY_SUPERVISOR, GUARD)
+  if (
+    isSupervisorPatrolAdmin &&
+    session.role !== "ADMIN" &&
+    session.role !== "SECURITY_SUPERVISOR"
+  ) {
+    if (pathname.startsWith("/api/")) {
+      return NextResponse.json(
+        { error: "เฉพาะผู้ดูแลระบบหรือหัวหน้า รปภ. เท่านั้น" },
+        { status: 403 },
+      );
+    }
+    return NextResponse.redirect(new URL(homeUrl, request.url));
+  }
+
+  // Gate / Guardhouse / Guard Control routes (ADMIN, SECURITY_SUPERVISOR, GUARD)
   const isGateRole =
     session.role === "ADMIN" ||
     session.role === "SECURITY_SUPERVISOR" ||
@@ -135,6 +154,8 @@ export async function middleware(request: NextRequest) {
     pathname.startsWith("/history") ||
     pathname.startsWith("/vehicles") ||
     pathname.startsWith("/fleet/gate") ||
+    pathname.startsWith("/guard") ||
+    pathname.startsWith("/api/guard") ||
     pathname.startsWith("/api/logs") ||
     pathname.startsWith("/api/vehicles") ||
     pathname.startsWith("/api/files");

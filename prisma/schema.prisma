@@ -153,6 +153,13 @@ model User {
   visitorPassesCheckedOut  VisitorPass[]     @relation("PassOutBy")
   eStampsPerformed         EStampRecord[]    @relation("EStampActor")
   parkingPaymentsCollected ParkingPayment[]  @relation("ParkingCollector")
+
+  // Savety Expansion — Phase 2 Guard Control System
+  guardAttendances          GuardAttendance[]  @relation("GuardAttendances")
+  patrolSessions            PatrolSession[]    @relation("GuardPatrols")
+  patrolScans               PatrolScan[]       @relation("GuardPatrolScans")
+  securityIncidentsReported SecurityIncident[] @relation("SecIncidentReporter")
+  securityIncidentsAssigned SecurityIncident[] @relation("SecIncidentAssignee")
 }
 
 model RegisteredVehicle {
@@ -686,4 +693,233 @@ model ParkingPayment {
   collectedBy User?      @relation("ParkingCollector", fields: [collectedById], references: [id], onDelete: SetNull)
 
   @@index([paidAt, status])
+}
+
+// ============================================================
+// Savety Expansion — Phase 2: Guard Control System
+// (Guard Attendance, Guard Tour w/ Offline Sync, Incident Logbook)
+// ============================================================
+
+enum AttendanceStatus {
+  ON_DUTY
+  COMPLETED
+  LATE
+  MISSED_CHECKOUT
+}
+
+enum PatrolSessionStatus {
+  IN_PROGRESS
+  COMPLETED
+  INCOMPLETE_OVERDUE
+}
+
+enum SecurityIncidentCategory {
+  DAILY_LOG
+  SECURITY_BREACH
+  SAFETY_HAZARD
+  MEDICAL_ACCIDENT
+  LOST_AND_FOUND
+  EQUIPMENT_DEFECT
+  OTHER
+}
+
+enum SecurityIncidentSeverity {
+  INFO
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum SecurityIncidentStatus {
+  OPEN
+  INVESTIGATING
+  RESOLVED
+  CLOSED
+}
+
+model GuardPost {
+  id          String   @id @default(cuid())
+  code        String   @unique
+  qrSecret    String   @unique
+  name        String
+  location    String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  attendances GuardAttendance[]
+}
+
+model GuardShiftTemplate {
+  id            String   @id @default(cuid())
+  name          String   @unique
+  startTimeHHMM String
+  endTimeHHMM   String
+  graceLateMin  Int      @default(15)
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  attendances GuardAttendance[]
+}
+
+model GuardAttendance {
+  id                String           @id @default(cuid())
+  guardId           String
+  shiftTemplateId   String?
+  postId            String?
+  postName          String
+  postQrCode        String?
+  checkInAt         DateTime         @default(now())
+  checkInPhotoPath  String
+  checkInLat        Float?
+  checkInLng        Float?
+  checkOutAt        DateTime?
+  checkOutPhotoPath String?
+  checkOutLat       Float?
+  checkOutLng       Float?
+  handoverNote      String?
+  isLate            Boolean          @default(false)
+  lateMinutes       Int              @default(0)
+  status            AttendanceStatus @default(ON_DUTY)
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  guard         User                @relation("GuardAttendances", fields: [guardId], references: [id])
+  shiftTemplate GuardShiftTemplate? @relation(fields: [shiftTemplateId], references: [id], onDelete: SetNull)
+  post          GuardPost?          @relation(fields: [postId], references: [id], onDelete: SetNull)
+
+  @@index([guardId, checkInAt])
+  @@index([status, checkInAt])
+}
+
+model PatrolCheckpoint {
+  id           String   @id @default(cuid())
+  code         String   @unique
+  qrSecret     String   @unique
+  name         String
+  zoneLabel    String?
+  description  String?
+  requirePhoto Boolean  @default(true)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  routeStops PatrolRouteCheckpoint[]
+  scans      PatrolScan[]
+}
+
+model PatrolRoute {
+  id                 String   @id @default(cuid())
+  name               String   @unique
+  description        String?
+  intervalMinutes    Int      @default(60)
+  maxDurationMinutes Int      @default(45)
+  isActive           Boolean  @default(true)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  stops    PatrolRouteCheckpoint[]
+  sessions PatrolSession[]
+}
+
+model PatrolRouteCheckpoint {
+  id           String @id @default(cuid())
+  routeId      String
+  checkpointId String
+  sequenceNo   Int
+
+  route      PatrolRoute      @relation(fields: [routeId], references: [id], onDelete: Cascade)
+  checkpoint PatrolCheckpoint @relation(fields: [checkpointId], references: [id], onDelete: Cascade)
+
+  @@unique([routeId, checkpointId])
+  @@index([routeId, sequenceNo])
+}
+
+model PatrolSession {
+  id               String              @id @default(cuid())
+  sessionCode      String              @unique
+  routeId          String
+  guardId          String
+  startedAt        DateTime            @default(now())
+  dueAt            DateTime
+  completedAt      DateTime?
+  status           PatrolSessionStatus @default(IN_PROGRESS)
+  expectedCount    Int
+  scannedCount     Int                 @default(0)
+  overdueAlertedAt DateTime?
+  notes            String?
+
+  route PatrolRoute  @relation(fields: [routeId], references: [id])
+  guard User         @relation("GuardPatrols", fields: [guardId], references: [id])
+  scans PatrolScan[]
+
+  @@index([status, dueAt])
+  @@index([guardId, startedAt])
+}
+
+model PatrolScan {
+  id             String   @id @default(cuid())
+  clientScanId   String   @unique
+  sessionId      String
+  checkpointId   String
+  guardId        String
+  scannedAt      DateTime
+  syncedAt       DateTime @default(now())
+  wasOfflineSync Boolean  @default(false)
+  photoPath      String?
+  lat            Float?
+  lng            Float?
+  note           String?
+  isAbnormal     Boolean  @default(false)
+
+  session    PatrolSession    @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  checkpoint PatrolCheckpoint @relation(fields: [checkpointId], references: [id])
+  guard      User             @relation("GuardPatrolScans", fields: [guardId], references: [id])
+
+  @@index([sessionId, scannedAt])
+  @@index([checkpointId, scannedAt])
+}
+
+model SecurityIncident {
+  id            String                   @id @default(cuid())
+  incidentCode  String                   @unique
+  category      SecurityIncidentCategory
+  severity      SecurityIncidentSeverity @default(INFO)
+  status        SecurityIncidentStatus   @default(OPEN)
+  title         String
+  description   String
+  location      String
+  occurredAt    DateTime                 @default(now())
+  reporterId    String
+  assignedToId  String?
+  resolvedNote  String?
+  resolvedAt    DateTime?
+  teamsNotified Boolean                  @default(false)
+  createdAt     DateTime                 @default(now())
+  updatedAt     DateTime                 @updatedAt
+
+  reporter   User                    @relation("SecIncidentReporter", fields: [reporterId], references: [id])
+  assignedTo User?                   @relation("SecIncidentAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+  photos     SecurityIncidentPhoto[]
+
+  @@index([status, severity, occurredAt])
+  @@index([category, occurredAt])
+}
+
+model SecurityIncidentPhoto {
+  id          String    @id @default(cuid())
+  incidentId  String
+  storagePath String
+  mimeType    String
+  sizeBytes   Int
+  caption     String?
+  expiresAt   DateTime?
+  deletedAt   DateTime?
+  createdAt   DateTime  @default(now())
+
+  incident SecurityIncident @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+
+  @@index([incidentId])
 }
